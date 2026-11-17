@@ -5,14 +5,14 @@ from pathlib import Path
 import pytest
 from pyspark.sql import SparkSession
 
-from spark.clean import ContractViolation, clean
+from spark.clean import ContractViolation, clean, main
 
 FIX = Path(__file__).parent.parent / "fixtures"
 
 
 def ev(i, **over):
     e = {"id": str(i), "type": "PushEvent", "actor": {"id": i, "login": f"u{i}"},
-         "repo": {"id": i, "name": f"o/r{i}"}, "public": True,
+         "repo": {"id": i, "name": f"o/r{i}"}, "public": True, "payload": {}, "org": {"id": 1},
          "created_at": "2026-01-01T00:00:00Z"}
     e.update(over)
     return e
@@ -42,7 +42,7 @@ def run(spark, d, lines, **kw):
 def test_good_fixture_all_kept(spark, dirs):
     shutil.copy(FIX / "events_good.jsonl", dirs / "in")
     r = clean(spark, str(dirs / "in"), str(dirs / "out"), str(dirs / "q"), "2026-01-01")
-    assert (r.good, r.rejected) == (10, 0)
+    assert (r.good, r.rejected, r.extra_field_rows) == (10, 0, 0)
     assert spark.read.parquet(str(dirs / "out")).filter("dt = '2026-01-01'").count() == 10
 
 
@@ -97,3 +97,66 @@ def test_rerun_same_dt_no_duplicates(spark, dirs):
 def test_empty_input_zero_rows_no_crash(spark, dirs):
     r = run(spark, dirs, [])
     assert (r.good, r.rejected, r.extra_field_rows) == (0, 0, 0)
+
+
+def n_rows(spark, path, dt="2026-01-01"):
+    import os
+    d = f"{path}/dt={dt}"
+    return spark.read.parquet(d).count() if os.path.isdir(d) else 0
+
+
+def test_known_keys_only_not_extra(spark, dirs):
+    r = run(spark, dirs, [ev(1), ev(2)])
+    assert r.extra_field_rows == 0
+
+
+def test_rerun_clean_clears_stale_quarantine(spark, dirs):
+    run(spark, dirs, [ev(1), "{bad"], max_reject_rate=1.0)
+    assert n_rows(spark, str(dirs / "q")) == 1
+    run(spark, dirs, [ev(1)])
+    assert n_rows(spark, str(dirs / "q")) == 0
+
+
+def test_rerun_empty_input_clears_curated(spark, dirs):
+    run(spark, dirs, [ev(1), ev(2)])
+    assert n_rows(spark, str(dirs / "out")) == 2
+    run(spark, dirs, [])
+    assert n_rows(spark, str(dirs / "out")) == 0
+
+
+def test_rerun_all_rejected_clears_curated(spark, dirs):
+    run(spark, dirs, [ev(1)])
+    run(spark, dirs, ["{bad"], max_reject_rate=1.0)
+    assert n_rows(spark, str(dirs / "out")) == 0
+
+
+def test_contract_violation_keeps_previous_curated(spark, dirs):
+    run(spark, dirs, [ev(1), ev(2)])
+    with pytest.raises(ContractViolation):
+        run(spark, dirs, [ev(3), "{bad", "{bad2"])
+    assert n_rows(spark, str(dirs / "out")) == 2
+
+
+@pytest.mark.parametrize("over", [
+    {"actor": {"id": "123", "login": "x"}},
+    {"repo": {"id": "123", "name": "o/r"}},
+    {"public": "maybe"},
+    {"public": "true"},
+    {"id": 5},
+])
+def test_type_mismatch_quarantined(spark, dirs, over):
+    r = run(spark, dirs, [ev(1), ev(2, **over)], max_reject_rate=1.0)
+    assert (r.good, r.rejected) == (1, 1)
+    assert "type_mismatch" in spark.read.parquet(str(dirs / "q")).first()["reason"]
+
+
+def test_public_absent_kept(spark, dirs):
+    e = ev(1)
+    del e["public"]
+    assert run(spark, dirs, [e]).good == 1
+
+
+def test_cli_rejects_bad_dt():
+    with pytest.raises(SystemExit) as x:
+        main(["--dt", "2026-13-99", "--in", "a", "--out", "b", "--quarantine", "c"])
+    assert x.value.code != 0
