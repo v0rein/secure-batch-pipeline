@@ -43,6 +43,7 @@ def test_ingest_is_idempotent():
     s3, calls = FakeS3(), []
     fetch = fake_fetch(gzip.compress(b'{"a":1}\n'), calls)
     keys = ingest_day(DAY, range(9, 11), "raw", s3, fetch)
+    assert all(s3.objects[("raw", k)] == gzip.compress(b'{"a":1}\n') for k in keys)
     assert keys == ["dt=2026-11-01/09.json.gz", "dt=2026-11-01/10.json.gz"]
     assert len(calls) == 2
     assert ingest_day(DAY, range(9, 11), "raw", s3, fetch) == keys
@@ -68,5 +69,13 @@ def test_truncated_gzip_rejected_not_uploaded():
 
 def test_empty_gzip_ok():
     s3 = FakeS3()
-    ingest_day(DAY, range(0, 1), "raw", s3, fake_fetch(gzip.compress(b"")))
-    assert ("raw", "dt=2026-11-01/00.json.gz") in s3.objects
+    payload = gzip.compress(b"")
+    ingest_day(DAY, range(0, 1), "raw", s3, fake_fetch(payload))
+    assert s3.objects[("raw", "dt=2026-11-01/00.json.gz")] == payload
+
+
+def test_zero_byte_body_rejected_not_uploaded():
+    s3 = FakeS3()
+    with pytest.raises(IngestError, match="empty response"):
+        ingest_day(DAY, range(0, 1), "raw", s3, fake_fetch(b""))
+    assert s3.objects == {}

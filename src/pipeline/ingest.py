@@ -46,6 +46,8 @@ def ingest_day(day: date, hours: range, bucket: str, s3, fetch=requests_get_stre
             with os.fdopen(fd, "wb") as f:
                 for chunk in fetch(url):
                     f.write(chunk)
+            if os.path.getsize(path) == 0:
+                raise IngestError(f"empty response from {url}")
             try:
                 with gzip.open(path, "rb") as g:
                     while g.read(1 << 20):
