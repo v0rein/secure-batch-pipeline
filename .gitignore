@@ -1,1 +1,9 @@
 .superpowers/
+.env
+*.duckdb
+data/
+target/
+__pycache__/
+.pytest_cache/
+.terraform/
+*.tfstate*
