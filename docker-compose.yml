@@ -1,0 +1,186 @@
+# Secrets come only from .env (gitignored; copy .env.example). All published ports bind to loopback.
+# Hardening: cap_drop ALL + no-new-privileges + read_only everywhere; exceptions are noted inline.
+
+x-hardened: &hardened
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+
+x-s3-env: &s3-env
+  S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:?set in .env}
+  AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:?set in .env}
+  AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?set in .env}
+  AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
+
+x-airflow-env: &airflow-env
+  <<: *s3-env
+  MODE: ${MODE:-demo}
+  DEMO_DATE: ${DEMO_DATE:-2026-01-15}
+  AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
+  AIRFLOW__CORE__EXECUTOR: LocalExecutor
+  AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:?set in .env}
+  AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?set in .env}
+  AIRFLOW__API__SECRET_KEY: ${AIRFLOW_API_SECRET:?set in .env}
+  AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-webserver:8080/execution/
+  AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: ${AIRFLOW_ADMIN_USER:?}:admin
+  AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/auth/passwords.json
+  AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+
+x-airflow: &airflow
+  <<: *hardened
+  image: secure-batch-pipeline:runtime
+  environment: *airflow-env
+  tmpfs:
+    - /tmp
+    # snappy (Spark parquet) dlopen()s a native lib; /tmp stays noexec, only this dir may exec.
+    - /spark-tmp:exec,uid=50000,gid=0,mode=0700
+    - /opt/airflow:uid=50000,gid=0,mode=0775
+  volumes:
+    - airflow-logs:/opt/airflow/logs
+    - airflow-auth:/opt/airflow/auth
+    - warehouse:/data
+  depends_on: &airflow-deps
+    postgres: {condition: service_healthy}
+    minio-init: {condition: service_completed_successfully}
+    airflow-init: {condition: service_completed_successfully}
+
+services:
+  minio:
+    # MinIO CE images left Docker Hub; pgsty/silo is the maintained drop-in fork (same S3 API/env).
+    image: pgsty/silo:RELEASE.2026-11-12T00-00-00Z@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set in .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set in .env}
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes: ["minio-data:/data"]
+    tmpfs: ["/tmp"]
+    <<: *hardened
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  minio-init:
+    image: pgsty/mc:RELEASE.2026-11-12T00-00-00Z@sha256:b532278b7a3747dbab6fe45eebb40a653efa704e6758e24e9d9ec54fc96c1800
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
+        for b in raw curated quarantine; do mc mb --ignore-existing "local/$$b"; done
+    environment:
+      MC_CONFIG_DIR: /tmp/mc
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set in .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set in .env}
+    tmpfs: ["/tmp"]
+    <<: *hardened
+    depends_on:
+      minio: {condition: service_healthy}
+    restart: "no"
+
+  postgres:
+    image: postgres:16.16-alpine3.24@sha256:81e77a4833487b8132fe4b00bedd39dc3f74b8641e387f19312a48f7de218c2e
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set in .env}
+    volumes: ["pg-data:/var/lib/postgresql/data"]
+    tmpfs: ["/tmp", "/var/run/postgresql"]
+    # Entrypoint chowns the data dir and drops to the postgres user, so it needs these caps.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, FOWNER, DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  airflow-init:
+    <<: *airflow
+    build:
+      context: .
+      dockerfile: docker/pipeline/Dockerfile
+      target: runtime
+    depends_on:
+      postgres: {condition: service_healthy}
+      minio-init: {condition: service_completed_successfully}
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        airflow db migrate
+        python - <<'PY'
+        import json, os
+        json.dump({os.environ["AIRFLOW_ADMIN_USER"]: os.environ["AIRFLOW_ADMIN_PASSWORD"]},
+                  open("/opt/airflow/auth/passwords.json", "w"))
+        PY
+    environment:
+      <<: *airflow-env
+      AIRFLOW_ADMIN_USER: ${AIRFLOW_ADMIN_USER:?set in .env}
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:?set in .env}
+    restart: "no"
+    healthcheck: {disable: true}
+
+  airflow-webserver:
+    <<: *airflow
+    command: ["api-server"]
+    ports: ["127.0.0.1:8080:8080"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/v2/monitor/health"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 40s
+
+  airflow-dag-processor:
+    <<: *airflow
+    command: ["dag-processor"]
+    healthcheck:
+      test: ["CMD-SHELL", "airflow jobs check --job-type DagProcessorJob --local"]
+      interval: 30s
+      timeout: 30s
+      retries: 10
+      start_period: 60s
+
+  airflow-scheduler:
+    <<: *airflow
+    command: ["scheduler"]
+    healthcheck:
+      test: ["CMD-SHELL", "airflow jobs check --job-type SchedulerJob --local"]
+      interval: 30s
+      timeout: 30s
+      retries: 10
+      start_period: 60s
+
+  # `docker compose run --rm --no-deps pipeline pytest tests/ -q` (make test). Not started by `up`.
+  pipeline:
+    image: secure-batch-pipeline:test
+    profiles: ["test"]
+    build:
+      context: .
+      dockerfile: docker/pipeline/Dockerfile
+      target: test
+    <<: *hardened
+    environment:
+      # tests must not see the stack's S3 settings
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    tmpfs:
+      - /tmp
+      - /spark-tmp:exec,uid=50000,gid=0,mode=0700
+      - /opt/airflow:uid=50000,gid=0,mode=0775
+      - /opt/pipeline/.pytest_cache:uid=50000,gid=0
+      - /opt/pipeline/spark-warehouse:uid=50000,gid=0
+    volumes: ["warehouse:/data"]
+
+volumes:
+  minio-data:
+  pg-data:
+  airflow-logs:
+  airflow-auth:
+  warehouse:
