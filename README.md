@@ -3,6 +3,7 @@
 A batch data pipeline that runs on one laptop with one command: GH Archive hourly event files go through Airflow, Spark and dbt (DuckDB) into a star schema with an SCD2 dimension, and a Streamlit dashboard reads the marts. Everything runs in hardened containers (read-only root FS, capabilities dropped with two documented exceptions (SeaweedFS and Postgres need a few to start), memory-capped, ports bound to 127.0.0.1). Phase 1 is fully local; the AWS side (Terraform, OIDC) is written later and not applied. See [Pending AWS](#pending-aws-phase-2).
 
 Security CI gates and the vulnerability policy: see `SECURITY.md` (written in a later task).
+CI is `.github/workflows/ci.yml`; branch protection should require only its aggregate check `ci-ok` (full gate table and proof in a later task).
 
 ## Prerequisites
 

@@ -1,0 +1,48 @@
+version: 2
+# Weekly, grouped, modest PR limits. Digest-pinned images and SHA-pinned actions are bumped by these PRs,
+# never by hand-editing floating tags. Not covered by Dependabot (bump by hand, see README): the tool images in
+# ci.yml `env:`, the jars in docker/pipeline/jars.txt, the Airflow constraints file.
+updates:
+  # requirements*.txt in the repo root (Dependabot reads every .txt requirements file in the directory).
+  - package-ecosystem: pip
+    directory: /
+    schedule: {interval: weekly}
+    open-pull-requests-limit: 5
+    commit-message: {prefix: deps}
+    groups:
+      python-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directory: /docker/pipeline
+    schedule: {interval: weekly}
+    open-pull-requests-limit: 3
+    commit-message: {prefix: deps}
+
+  - package-ecosystem: docker
+    directory: /docker/dashboard
+    schedule: {interval: weekly}
+    open-pull-requests-limit: 3
+    commit-message: {prefix: deps}
+
+  # SeaweedFS and Postgres pins in docker-compose.yml.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule: {interval: weekly}
+    open-pull-requests-limit: 3
+    commit-message: {prefix: deps}
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}
+    open-pull-requests-limit: 5
+    commit-message: {prefix: ci}
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: terraform
+    directory: /terraform
+    schedule: {interval: weekly}
+    open-pull-requests-limit: 3
+    commit-message: {prefix: deps}

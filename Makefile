@@ -48,4 +48,12 @@ define UNPAUSE
 	done; echo "gharchive_daily was not parsed in time" >&2; exit 1
 endef
 
-.PHONY: test test-dashboard demo full down
+# Same pinned actionlint image as CI (keep the digest in step with .github/workflows/ci.yml).
+lint-ci:
+	docker run --rm -v "$$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+
+# Fails on expired, malformed or over-long .trivyignore entries (CI runs the same script).
+trivyignore:
+	python3 scripts/check_trivyignore.py .trivyignore
+
+.PHONY: test test-dashboard lint-ci trivyignore demo full down

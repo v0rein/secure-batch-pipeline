@@ -1,0 +1,290 @@
+"""Static guardrails for .github/workflows/*.yml (full gates: the workflow itself).
+
+check() parses a workflow and returns a list of problems. Mutation tests alter a copy of the
+committed ci.yml with each known weakening and assert check() flags it, so the guardrail is
+proven able to fail.
+"""
+import os
+import re
+from pathlib import Path
+
+import pytest
+
+# Skip only on a host without PyYAML (set HOST_RUN=1); inside the image a missing module must fail.
+if os.environ.get("HOST_RUN") == "1":
+    pytest.importorskip("yaml", reason="workflow tests run inside the pipeline image")
+import yaml  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+WF = ROOT / ".github" / "workflows"
+CI = WF / "ci.yml"
+
+USES = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
+DIGEST = re.compile(r"@sha256:[0-9a-f]{64}")
+IMAGE_VAR = re.compile(r"\$\{?([A-Z]+_IMAGE)\}?")
+PUSH_MAIN = ("github.event_name == 'push'", "github.ref == 'refs/heads/main'")
+IDENTITY = '--certificate-identity "https://github.com/${{ github.repository }}/.github/workflows/ci.yml@refs/heads/main"'
+ISSUER = "--certificate-oidc-issuer https://token.actions.githubusercontent.com"
+WRITES_ALLOWED_IN = {"images"}          # the only job that may hold packages/id-token write
+WRITE_SCOPES = {"packages", "id-token"}
+BYPASS = re.compile(r"\|\|\s*(true|:|exit\s+0)\b|--soft-fail|--exit-code\s+0\b")
+
+def _walk(node):
+    if isinstance(node, dict):
+        for k, v in node.items():
+            yield k, v
+            yield from _walk(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from _walk(v)
+
+def _segments(run):
+    """Each `docker run ...` command, continuation lines joined."""
+    flat = re.sub(r"\\\n\s*", " ", run)
+    return re.findall(r"docker run[^\n]*", flat)
+
+def check(text):
+    """Return a list of guardrail violations in one workflow file's text."""
+    bad = []
+    doc = yaml.safe_load(text)
+    on = doc.get("on", doc.get(True)) or {}
+    jobs = doc.get("jobs") or {}
+
+    # triggers
+    for t in ("pull_request_target", "workflow_run"):
+        if t in on:
+            bad.append(f"forbidden trigger {t}")
+    for t in ("push", "pull_request", "workflow_dispatch", "schedule"):
+        if t not in on:
+            bad.append(f"missing trigger {t}")
+
+    # top-level permissions: empty mapping
+    if doc.get("permissions") != {}:
+        bad.append(f"top-level permissions must be {{}}, got {doc.get('permissions')!r}")
+
+    # concurrency cancels PR runs only
+    conc = doc.get("concurrency") or {}
+    if conc.get("cancel-in-progress") is not True or "github.run_id" not in str(conc.get("group"))             or "pull_request" not in str(conc.get("group")):
+        bad.append("concurrency: non-PR runs must get a unique group (run_id) so only PR runs are cancelled")
+
+    # every uses: pinned to a 40-hex commit, with a version comment
+    for k, v in _walk(doc):
+        if k == "uses" and not USES.match(str(v)):
+            bad.append(f"uses not pinned to a commit SHA: {v}")
+    for line in text.splitlines():
+        if re.match(r"\s*-?\s*uses:", line) and not re.search(r"#\s*v\d", line):
+            bad.append(f"uses without '# vX.Y.Z' comment: {line.strip()}")
+
+    # secrets: only GITHUB_TOKEN, never inside run text
+    for m in re.finditer(r"secrets\.([A-Za-z0-9_]+)", text):
+        if m.group(1) != "GITHUB_TOKEN":
+            bad.append(f"secret other than GITHUB_TOKEN: {m.group(0)}")
+
+    # no continue-on-error, no bypass idioms
+    for k, v in _walk(doc):
+        if k == "continue-on-error" and v not in (False, "false"):
+            bad.append("continue-on-error set")
+    if re.search(r"(?m)^\s*#.*\|\|\s*true", text) is None:   # comments may mention it; real use may not
+        pass
+    for jn, job in jobs.items():
+        for s in job.get("steps", []):
+            run = s.get("run", "")
+            if BYPASS.search(run):
+                bad.append(f"{jn}: failure bypass in step {s.get('name')!r}")
+            if "${{ secrets." in run:
+                bad.append(f"{jn}: secret interpolated into run script")
+            if re.search(r"\$\{\{\s*github\.(event|head_ref)", run):
+                bad.append(f"{jn}: attacker-controlled context in run script ({s.get('name')!r})")
+            if re.search(r":latest\b", run):
+                bad.append(f"{jn}: latest tag used")
+
+    # tool images: *_IMAGE env values carry a digest; docker run uses them or a digest literal
+    env_imgs = {}
+    for scope in [doc] + list(jobs.values()):
+        for k, v in (scope.get("env") or {}).items():
+            if k.endswith("_IMAGE"):
+                env_imgs[k] = str(v)
+                if not DIGEST.search(str(v)):
+                    bad.append(f"{k} not pinned by digest")
+    for jn, job in jobs.items():
+        for s in job.get("steps", []):
+            for seg in _segments(s.get("run", "")):
+                var = IMAGE_VAR.search(seg)
+                if var and var.group(1) not in env_imgs:
+                    bad.append(f"{jn}: {var.group(1)} not defined in env")
+                elif not var and not DIGEST.search(seg):
+                    bad.append(f"{jn}: docker run image not pinned by digest: {seg[:70]}")
+                # gate flags
+                if "$TRIVY_IMAGE" in seg:
+                    sub = re.search(r'"?\$TRIVY_IMAGE"?\s+(\w+)', seg)
+                    sub = sub.group(1) if sub else ""
+                    need = ["--exit-code 1", "--severity HIGH,CRITICAL", "--ignorefile"]
+                    need += ["--ignore-unfixed"] if sub in ("fs", "image") else []
+                    bad += [f"{jn}: trivy {sub} missing {n}" for n in need if n not in seg]
+                if "$SEMGREP_IMAGE" in seg and "--error" not in seg:
+                    bad.append(f"{jn}: semgrep without --error")
+                if "$GITLEAKS_IMAGE" in seg and not ("--redact" in seg and "--exit-code 1" in seg):
+                    bad.append(f"{jn}: gitleaks without --redact/--exit-code 1")
+
+    # jobs: own permissions + timeout; checkout hygiene; least privilege
+    for jn, job in jobs.items():
+        perms = job.get("permissions")
+        if not isinstance(perms, dict):
+            bad.append(f"{jn}: no job-level permissions")
+            perms = {}
+        if "timeout-minutes" not in job:
+            bad.append(f"{jn}: no timeout-minutes")
+        for scope, level in perms.items():
+            if level == "write" and not (scope in WRITE_SCOPES and jn in WRITES_ALLOWED_IN):
+                bad.append(f"{jn}: write permission {scope}")
+        for s in job.get("steps", []):
+            if str(s.get("uses", "")).startswith("actions/checkout@"):
+                w = s.get("with") or {}
+                if w.get("persist-credentials") is not False:
+                    bad.append(f"{jn}: checkout without persist-credentials: false")
+                if "fetch-depth" in w and not (jn == "gitleaks" and w["fetch-depth"] == 0):
+                    bad.append(f"{jn}: fetch-depth outside gitleaks")
+    gl = jobs.get("gitleaks", {})
+    if not any((s.get("with") or {}).get("fetch-depth") == 0 for s in gl.get("steps", [])):
+        bad.append("gitleaks job must checkout with fetch-depth: 0 (full history)")
+
+    # push/login/sign only on push to main
+    for jn, job in jobs.items():
+        for s in job.get("steps", []):
+            run = s.get("run", "")
+            if re.search(r"docker push|cosign (sign|attest|verify)|docker login", run):
+                cond = str(s.get("if", ""))
+                if not all(g in cond for g in PUSH_MAIN):
+                    bad.append(f"{jn}: step {s.get('name')!r} not guarded to push on main")
+
+    # cosign: by digest, exact identity/issuer, verify steps last
+    img = jobs.get("images", {}).get("steps", [])
+    for s in img:
+        run = s.get("run", "")
+        if re.search(r"cosign (sign|attest|verify)", run):
+            if '"$DIGEST_REF"' not in run or '"$REF"' in run:
+                bad.append(f"cosign step {s.get('name')!r} must use \"$DIGEST_REF\" only")
+    if "--certificate-identity-regexp" in text:
+        bad.append("identity must be an exact match, not a regexp")
+    verify = [s for s in img if re.search(r"cosign verify\s", s.get("run", ""))]
+    verify_att = [s for s in img if "cosign verify-attestation" in s.get("run", "")]
+    if not verify or not verify_att:
+        bad.append("images job needs cosign verify and verify-attestation steps")
+    for s in verify + verify_att:
+        if IDENTITY not in s["run"] or ISSUER not in s["run"]:
+            bad.append(f"{s.get('name')!r}: exact --certificate-identity/--certificate-oidc-issuer missing")
+    if img and not (img[-1] in verify_att and verify and img.index(verify[0]) < len(img) - 1):
+        bad.append("last step of images must be verify-attestation, after verify")
+    for word in ("sign", "attest"):
+        idx = [i for i, s in enumerate(img) if re.search(rf"cosign {word}\s", s.get("run", ""))]
+        if not idx or (verify and idx[0] > img.index(verify[0])):
+            bad.append(f"cosign {word} step missing or after verify")
+
+    # aggregate
+    ok = jobs.get("ci-ok")
+    if not ok:
+        bad.append("no ci-ok aggregate job")
+    else:
+        if set(ok.get("needs") or []) != set(jobs) - {"ci-ok"}:
+            bad.append("ci-ok must need every other job")
+        if "always()" not in str(ok.get("if")):
+            bad.append("ci-ok must run if: always()")
+    return bad
+
+def _read():
+    return CI.read_text(encoding="utf-8")
+
+def test_workflow_is_named_ci_yml():
+    # Terraform's write-role trust pins job_workflow_ref to .github/workflows/ci.yml.
+    assert CI.is_file()
+    assert sorted(p.name for p in WF.glob("*.y*ml")) == ["ci.yml"]
+
+def test_committed_workflow_passes_guardrails():
+    assert check(_read()) == []
+
+def test_every_workflow_file_is_checked():
+    for p in WF.glob("*.y*ml"):
+        assert check(p.read_text(encoding="utf-8")) == [], p.name
+
+def test_checkov_digest_matches_tfcheck_script():
+    # one pin, two places (scripts/tfcheck.sh runs it locally, ci.yml for the dockerfile/actions scan)
+    ci = re.search(r"CHECKOV_IMAGE: (\S+)", _read()).group(1)
+    sh = re.search(r"CK=(\S+)", (ROOT / "scripts" / "tfcheck.sh").read_text(encoding="utf-8")).group(1)
+    assert ci == sh
+
+def test_upstream_images_are_found_in_compose():
+    # ci.yml greps digest-pinned image refs out of docker-compose.yml; the grep must still find both.
+    pat = re.search(r"grep -oE '([^']+)' docker-compose\.yml", _read()).group(1)
+    assert "(" not in pat      # no capture groups: findall must return whole refs
+    refs = set(re.findall(pat, (ROOT / "docker-compose.yml").read_text(encoding="utf-8")))
+    assert any(r.startswith("chrislusf/seaweedfs:") for r in refs)
+    assert any(r.startswith("postgres:") for r in refs)
+
+def _sub(pattern, repl, count=1):
+    def mut(src):
+        out, n = re.subn(pattern, repl, src, count=count)
+        assert n >= 1, f"mutation did not apply: {pattern}"
+        return out
+    return mut
+
+MUTATIONS = {
+    "action unpinned": _sub(r"(actions/checkout@)[0-9a-f]{40}", r"\g<1>v7.0.1"),
+    "action pin without version comment": _sub(r"(actions/checkout@[0-9a-f]{40}) +# v[\d.]+", r"\1"),
+    "top-level permissions widened": _sub(r"(?m)^permissions: \{\}\n", "permissions: read-all\n"),
+    "top-level permissions removed": _sub(r"(?m)^permissions: \{\}\n", ""),
+    "job permissions dropped": _sub(r"(?m)^    permissions:\n      contents: read\n", ""),
+    "job timeout dropped": _sub(r"(?m)^    timeout-minutes: \d+\n", ""),
+    "contents write": _sub(r"(?m)^      contents: read\n", "      contents: write\n"),
+    "pull_request_target": _sub(r"(?m)^  pull_request:\n", "  pull_request_target:\n"),
+    "workflow_run": _sub(r"(?m)^  workflow_dispatch:\n", "  workflow_run:\n    workflows: [x]\n    types: [completed]\n"),
+    "schedule removed": _sub(r"(?m)^  schedule:\n    - cron: .*\n", ""),
+    "|| true": _sub(r"(python3 scripts/check_trivyignore\.py \.trivyignore)", r"\1 || true"),
+    "continue-on-error": _sub(r"(?m)^(    timeout-minutes: \d+\n)", r"\1    continue-on-error: true\n"),
+    "persist-credentials true": _sub(r"persist-credentials: false", "persist-credentials: true"),
+    "fetch-depth outside gitleaks": _sub(r"(?s)(  semgrep:.*?persist-credentials: false)", r"\1\n          fetch-depth: 0"),
+    "event context in run": _sub(r"python3 scripts/check_trivyignore\.py", 'echo "${{ github.event.pull_request.title }}"; python3 scripts/check_trivyignore.py'),
+    "head_ref in run": _sub(r"python3 scripts/check_trivyignore\.py", 'echo "${{ github.head_ref }}"; python3 scripts/check_trivyignore.py'),
+    "other secret": _sub(r"secrets\.GITHUB_TOKEN", "secrets.MY_PAT"),
+    "secret in run": _sub(r"python3 scripts/check_trivyignore\.py", 'echo "${{ secrets.GITHUB_TOKEN }}"; python3 scripts/check_trivyignore.py'),
+    "push unguarded": _sub(r"(?m)^\s+if: github\.event_name == 'push' && github\.ref == 'refs/heads/main'\n", ""),
+    "sign unguarded for PRs": _sub(r"(?m)^(\s+if: )github\.event_name == 'push' && github\.ref == 'refs/heads/main'\n", r"\1github.event_name == 'push'\n"),
+    "identity as regexp": _sub(r"--certificate-identity ", "--certificate-identity-regexp ", count=0),
+    "issuer dropped": _sub(r"--certificate-oidc-issuer https://token\.actions\.githubusercontent\.com", "", count=0),
+    "verify by tag": _sub(r'"\$DIGEST_REF"', '"$REF"', count=0),
+    "verify-attestation removed": _sub(r"verify-attestation", "verify", count=0),
+    "latest tag": _sub(r'-t "\$REF"', '-t "$REF" -t "$NAME:latest"'),
+    "tool image unpinned": _sub(r"(TRIVY_IMAGE: [^@\n]+)@sha256:[0-9a-f]{64}", r"\1"),
+    "docker run with floating image": _sub(r'"\$SEMGREP_IMAGE"', "semgrep/semgrep:latest"),
+    "semgrep without --error": _sub(r" --error", ""),
+    "trivy without --ignore-unfixed": _sub(r" --ignore-unfixed", ""),
+    "trivy exit code 0": _sub(r"--exit-code 1", "--exit-code 0"),
+    "gitleaks without --redact": _sub(r" --redact", ""),
+    "ci-ok misses a job": _sub(r"(needs: \[[^\]]*)semgrep, ", r"\1"),
+    "ci-ok not always": _sub(r"(?m)^    if: always\(\)$", "    if: success()"),
+    "concurrency cancels main": _sub(r"group: ci-.*", "group: ci-${{ github.ref }}"),
+}
+
+@pytest.mark.parametrize("name", list(MUTATIONS))
+def test_guardrail_flags_weakening(name):
+    assert check(MUTATIONS[name](_read())), f"checker missed: {name}"
+
+def test_no_gate_is_piped():
+    # Default `run:` shell is `bash -e` without pipefail: `docker run ... | tee` would swallow the gate's exit code.
+    for name, job in yaml.safe_load(_read())["jobs"].items():
+        for s in job.get("steps", []):
+            for seg in _segments(s.get("run", "")):
+                assert "|" not in seg.replace("||", ""), f"{name}: piped docker run: {seg[:80]}"
+
+def test_dependabot_covers_every_ecosystem_weekly():
+    d = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    assert d["version"] == 2
+    got = {(u["package-ecosystem"], u["directory"]) for u in d["updates"]}
+    assert got >= {("pip", "/"), ("docker", "/docker/pipeline"), ("docker", "/docker/dashboard"),
+                   ("docker-compose", "/"), ("github-actions", "/"), ("terraform", "/terraform")}
+    assert all(u["schedule"]["interval"] == "weekly" for u in d["updates"])
+    # every directory it points at must exist
+    assert all((ROOT / u["directory"].lstrip("/")).is_dir() for u in d["updates"])
+
+def test_makefile_lint_ci_uses_the_ci_actionlint_pin():
+    ci = re.search(r"ACTIONLINT_IMAGE: (\S+)", _read()).group(1)
+    assert ci in (ROOT / "Makefile").read_text(encoding="utf-8")
