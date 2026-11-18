@@ -127,13 +127,23 @@ def check(text):
                 if "$TRIVY_IMAGE" in seg:
                     sub = re.search(r'"?\$TRIVY_IMAGE"?\s+(\w+)', seg)
                     sub = sub.group(1) if sub else ""
-                    need = ["--exit-code 1", "--severity HIGH,CRITICAL", "--ignorefile"]
+                    need = ["--exit-code 1", "--severity HIGH,CRITICAL"]
                     need += ["--ignore-unfixed"] if sub in ("fs", "image") else []
                     bad += [f"{jn}: trivy {sub} missing {n}" for n in need if n not in seg]
+                    if not re.search(r"--ignorefile /?\.trivyignore\b", seg):
+                        bad.append(f"{jn}: trivy {sub} without --ignorefile .trivyignore")
                 if "$SEMGREP_IMAGE" in seg and "--error" not in seg:
                     bad.append(f"{jn}: semgrep without --error")
                 if "$GITLEAKS_IMAGE" in seg and not ("--redact" in seg and "--exit-code 1" in seg):
                     bad.append(f"{jn}: gitleaks without --redact/--exit-code 1")
+                if "$GITLEAKS_IMAGE" in seg:
+                    # The scan's exit code is kept in $rc, so the step must end by re-raising it, and must reject a run that
+                    # scanned no commits (gitleaks exits 0 after "0 commits scanned").
+                    run = s.get("run", "")
+                    if 'exit "$rc"' not in run:
+                        bad.append(f"{jn}: gitleaks step does not re-raise the scan exit code")
+                    if "[1-9][0-9]* commits scanned" not in run:
+                        bad.append(f"{jn}: gitleaks step does not require at least one commit scanned")
 
     # jobs: own permissions + timeout; checkout hygiene; least privilege
     for jn, job in jobs.items():
@@ -263,6 +273,20 @@ def _sub(pattern, repl, count=1):
         return out
     return mut
 
+def _drop_on_trivy_line(n, flag):
+    """Remove `flag` (and its argument, for --ignorefile) from the n-th line that runs $TRIVY_IMAGE."""
+    def mut(src):
+        lines = src.split("\n")
+        idx = [i for i, l in enumerate(lines) if "$TRIVY_IMAGE" in l and "docker run" in l]
+        assert len(idx) == 4, idx
+        i = idx[n]
+        pat = r" --ignorefile \S+" if flag == "--ignorefile" else " " + re.escape(flag)
+        new, c = re.subn(pat, "", lines[i], count=1)
+        assert c == 1, (n, flag, lines[i])
+        lines[i] = new
+        return "\n".join(lines)
+    return mut
+
 MUTATIONS = {
     "action unpinned": _sub(r"(actions/checkout@)[0-9a-f]{40}", r"\g<1>v7.0.1"),
     "action pin without version comment": _sub(r"(actions/checkout@[0-9a-f]{40}) +# v[\d.]+", r"\1"),
@@ -312,6 +336,15 @@ MUTATIONS = {
     "push-main guard on the trivy image scan": _sub(r"(      - name: Trivy image scan[^\n]*\n)", r"\g<1>        if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n"),
     "push-main guard on the SBOM step": _sub(r"(      - name: SBOM \(CycloneDX\)\n)", r"\g<1>        if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n"),
     "push-main guard on the image build": _sub(r"(      - name: Build runtime target[^\n]*\n)", r"\g<1>        if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n"),
+    "gitleaks without --exit-code 1": _sub(r"(git --redact --no-banner) --exit-code 1", r"\g<1>"),
+    "gitleaks exit code not re-raised": _sub(r'(?m)^          exit "\$rc"\n', ""),
+    "gitleaks zero-commit guard removed": _sub(r"(?m)^          grep -Eq '\[1-9\].*\n", ""),
+    **{
+        f"trivy {label} without {flag}": _drop_on_trivy_line(n, flag)
+        for n, label in enumerate(("fs", "config", "upstream image", "built image"))
+        for flag in ("--severity HIGH,CRITICAL", "--ignorefile")
+    },
+    "trivy fs with a different ignore file": _sub(r"--ignorefile \.trivyignore \.", "--ignorefile other.ignore ."),
     "ci-ok if weakened": _sub(r"(?m)^    if: always\(\)$", "    if: always() && false"),
     "gate job disabled": _sub(r"(  semgrep:\n    name: semgrep \(SAST\)\n)", r"\g<1>    if: false\n"),
     "gitleaks without --redact": _sub(r" --redact", ""),
