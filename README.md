@@ -53,14 +53,7 @@ Watch progress with `docker compose logs -f airflow-scheduler`. When the DAG run
 
 ## Tests
 
-`make test`, or without make from the repo root (needs `.env`):
-
-```
-docker build --target test -f docker/dashboard/Dockerfile .
-docker compose run --rm --no-deps --build pipeline pytest tests/ -q -rs
-```
-
-The first builds the dashboard image's `test` stage (pytest runs during the build; any failure or skip fails it). The second runs the unit suite in the pipeline test image, including guardrail tests for `ci.yml`, the Terraform IAM code, `.trivyignore` and compose hardening. Offline Terraform checks: `bash scripts/tfcheck.sh`.
+`make test`, or without make (needs `.env`): `docker build --target test -f docker/dashboard/Dockerfile .` (dashboard stage; pytest runs during the build) and `docker compose run --rm --no-deps --build pipeline pytest tests/ -q -rs` (unit suite, including guardrail tests for `ci.yml`, the Terraform IAM code, `.trivyignore` and compose hardening). Offline Terraform checks: `bash scripts/tfcheck.sh`.
 
 ## Key results
 
@@ -73,12 +66,7 @@ Single runs on one machine (Windows 11, 16 GB RAM, Docker VM 7.6 GiB); details a
 
 ## Architecture
 
-Diagrams (Mermaid): [docs/architecture.md](docs/architecture.md).
-
-```
-GH Archive .json.gz --ingest--> raw --spark_clean--> curated parquet (+ quarantine) --dbt_build--> DuckDB star schema --> Streamlit
-                (Airflow DAG gharchive_daily, S3 emulator = SeaweedFS)
-```
+Data flow and CI diagrams (Mermaid): [docs/architecture.md](docs/architecture.md). Flow: GH Archive `.json.gz` -> `ingest` -> raw -> `spark_clean` -> curated Parquet (+ quarantine) -> `dbt_build` -> DuckDB star schema -> Streamlit, as the Airflow DAG `gharchive_daily` over an S3 emulator (SeaweedFS).
 
 ## Tech choices
 
