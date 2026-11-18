@@ -182,3 +182,17 @@ def test_missing_s3_credentials_fail_loudly(wh):
 def test_empty_s3_access_key_fails_loudly(wh):
     r = build(wh, "2026-01-01", env={"DBT_ENV_SECRET_S3_ACCESS_KEY": ""}, check=False)
     assert r.returncode != 0 and "S3_ACCESS_KEY must be non-empty" in r.stdout, r.stdout[-1500:]
+
+def _setting(wh, name, env=None):
+    r = subprocess.run([DBT, "show", "--inline", f"select current_setting('{name}') as v",
+                        "--project-dir", str(wh / "dbt"), "--profiles-dir", str(wh / "dbt"),
+                        "--vars", f"{{curated_path: {wh / 'curated'}, dt: 2026-01-01}}", "--output", "json"],
+                       env=_env(wh, **(env or {})), capture_output=True, text=True, cwd=wh)
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-1000:]
+    return r.stdout
+
+def test_duckdb_memory_limit_is_set_below_the_container_cap_and_configurable(wh):
+    # DuckDB's own default is 80% of the container limit and ignores the other processes in the scheduler
+    # container; at 24M fact rows that got dbt_build OOM-killed on day 7 of the full run.
+    assert "1.8 GiB" in _setting(wh, "memory_limit")  # the 2GB default (DuckDB prints it as 1.8 GiB)
+    assert "953.6 MiB" in _setting(wh, "memory_limit", {"DUCKDB_MEMORY_LIMIT": "1000MB"})

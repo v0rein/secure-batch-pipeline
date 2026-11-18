@@ -35,6 +35,10 @@ x-airflow-env: &airflow-env
   DBT_ENV_SECRET_S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set in .env}
   DBT_ENV_SECRET_S3_SECRET_KEY: ${S3_SECRET_KEY:?set in .env}
   DBT_LOG_PATH: /tmp/dbt-logs
+  # DuckDB heap cap and spill dir for dbt (dbt/profiles.yml). Spill goes to the warehouse volume, not the tmpfs /tmp,
+  # which is counted as container memory.
+  DUCKDB_MEMORY_LIMIT: ${DUCKDB_MEMORY_LIMIT:-2GB}
+  DUCKDB_TEMP_DIR: /data/duckdb-tmp
 
 x-pipeline-build: &pipeline-build
   context: .

@@ -17,6 +17,10 @@ gharchive:
       settings:
         TimeZone: UTC
         temp_directory: "{{ env_var('DUCKDB_TEMP_DIR', '/tmp/duckdb-tmp') }}"
+        # DuckDB's own default is 80% of the container limit and ignores the other processes in the scheduler
+        # container (Airflow, and Spark when it overlaps). At 24M fact rows that got dbt_build OOM-killed (day 7 of
+        # the full run). Set it below the container cap; larger-than-memory work spills to DUCKDB_TEMP_DIR.
+        memory_limit: "{{ env_var('DUCKDB_MEMORY_LIMIT', '2GB') }}"
       secrets:
         - type: s3
           provider: config
