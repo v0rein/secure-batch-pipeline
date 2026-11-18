@@ -7,9 +7,9 @@ A batch data pipeline that runs on one laptop: GH Archive hourly event files go 
 ## Prerequisites
 
 - Docker with Compose v2 on linux/amd64 (Windows with WSL2, Intel/AMD Linux). Apple silicon (arm64) is untested and known to fail at `spark_clean` because `JAVA_HOME` in the pipeline image is amd64-specific.
-- A Docker VM with at least 8 GB RAM (all containers together peaked at 4.9 to 5.9 GiB during the 24-hour runs).
+- A Docker VM with at least 8 GB RAM (all containers together peaked at 4,929 to 5,939 MiB, about 4.8 to 5.8 GiB, during the 24-hour runs).
 - Disk: `docker images` lists about 5.3 GB (pipeline), 0.9 GB (dashboard), 1.1 GB (SeaweedFS), 0.4 GB (Postgres); shared layers count once, so allow about 8 GB (estimate). Demo data: 0.22 GB download. `make full`: 6.24 GB download and about 8 GB in volumes (measured), so allow 20 GB.
-- Internet for the first run (GH Archive downloads, image pulls and builds). The first build takes several minutes; a cold build was never timed.
+- Internet for the first run (GH Archive downloads, image pulls and builds). A cold image build was never timed.
 
 ## Quick start
 
@@ -33,7 +33,7 @@ docker compose up -d --build --wait      # MODE=demo comes from .env
 if ($LASTEXITCODE -ne 0) { Write-Error 'gharchive_daily was not parsed in time' }
 ```
 
-With `make` (Linux, macOS, or Windows via `choco install make`): `make demo`. It does the same and resets all volumes first.
+With `make` (Linux, macOS, or Windows via `choco install make`): `make demo`. It runs the same steps. Both the make target and the PowerShell block above start with `docker compose down -v`, which deletes all stack volumes (warehouse, object store, Postgres).
 
 Duration, one number with its provenance: on a fresh clone with the images already built, on a 7.6 GiB Docker VM, the stack came up in about 1 minute and the DAG run for the demo date took 3 min 19 s (about 4 minutes in total). Earlier runs are in [docs/measurements.md](docs/measurements.md).
 

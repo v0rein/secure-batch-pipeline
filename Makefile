@@ -39,7 +39,7 @@ demo: .env down
 full: .env down
 	MODE=full docker compose up -d --build --wait
 	$(UNPAUSE)
-	@echo "7 daily runs (24 hourly files each) execute serially from $(DEMO_DATE); timings and row counts: README, Full run."
+	@echo "7 daily runs (24 hourly files each) execute serially from $(DEMO_DATE); timings and row counts: docs/measurements.md."
 	@echo "Watch: http://127.0.0.1:8080"
 
 down:
