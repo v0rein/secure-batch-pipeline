@@ -1,5 +1,7 @@
 .superpowers/
 .env
+.env.*
+!.env.example
 *.duckdb
 data/
 target/
@@ -7,3 +9,5 @@ __pycache__/
 .pytest_cache/
 .terraform/
 *.tfstate*
+.venv/
+node_modules/

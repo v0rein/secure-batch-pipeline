@@ -1,0 +1,2 @@
+# Installed into an isolated venv (/opt/dbt-venv): dbt pins conflict with Airflow's constraints.
+dbt-duckdb==1.11.1

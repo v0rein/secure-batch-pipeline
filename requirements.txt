@@ -1,4 +1,5 @@
-boto3==1.44.4
+# Runtime deps layered on the Airflow base image; installed with Airflow's constraints file.
+# boto3/requests pins match constraints-3.3.2 (python 3.12).
+boto3==1.43.75
 requests==2.34.2
-pytest==9.2.0
 pyspark==3.5.9
