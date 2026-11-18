@@ -17,11 +17,13 @@ flowchart LR
   end
 ```
 
-Star schema: `fact_events` with `dim_actor`, `dim_event_type`, and `dim_repo` (SCD2 via a dbt snapshot on `repo_name`).
+Star schema: `fact_events` with `dim_actor`, `dim_event_type`, and `dim_repo` (SCD2: a dbt snapshot with `unique_key='repo_id'` that checks `repo_name`).
 
 The DAG `gharchive_daily` runs one logical date at a time (`max_active_runs=1`, `depends_on_past`). Reruns are safe: `ingest` skips keys that already exist, `spark_clean` overwrites its `dt=` partition, and `dbt_build` replaces that date in `fact_events`.
 
 ## Delivery and security (CI)
+
+The CI workflows are not in the repo yet (Task 9), and neither is Terraform. The diagram below shows the planned design, not something that runs today. The local pipeline above does not depend on it. Terraform and the OIDC role are Phase 2 and need an AWS account that does not exist yet.
 
 ```mermaid
 flowchart LR

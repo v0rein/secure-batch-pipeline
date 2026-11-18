@@ -45,6 +45,7 @@ docker compose down -v
 docker compose up -d --build --wait      # MODE=demo comes from .env
 # The scheduler is healthy before the DAG is parsed, so unpause can fail at first: retry until it prints the DAG.
 1..30 | ForEach-Object { docker compose exec -T airflow-scheduler airflow dags unpause gharchive_daily; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep 2 }
+if ($LASTEXITCODE -ne 0) { Write-Error 'gharchive_daily was not parsed in time' }
 ```
 
 On Linux or macOS, `make .env` runs the same `.env` rule.
@@ -108,14 +109,14 @@ The same date, all 24 files, run by hand inside the scheduler container (the sam
 | `dbt build` | 9 s, PASS=41 |
 | Curated Parquet | 163.1 MB in 5 files |
 | `fact_events` | 3,419,047 rows, all ids distinct |
-| `dim_actor` / `dim_repo` | 615,980 / 840,386 (see the note below) |
-| Peak memory (`docker stats`, 7 s samples) | scheduler container 3,418 MiB of its 4 GiB cap; all containers 4,929 MiB of 7.6 GiB |
+| `dim_actor` / `dim_repo` | 615,980 / 840,063 (see the note below) |
+| Peak memory (`docker stats`, 7 s samples) | scheduler container 3,418 MiB, then 3,695 MiB on a repeat run, of its 4 GiB (4,096 MiB) cap, so about 10 to 17% headroom; the cgroup `memory.peak` was 3.74 GB (it includes page cache). All containers 4,929 MiB, then 5,102 MiB, of 7.6 GiB |
 
-So one day is about 3.4 million events and about 6 minutes end to end (about 80 s download plus 255 s plus 9 s), and it fits on an 8 GB Docker VM with the caps. Hours 0 to 5 alone are 0.87 million rows, which is the demo; the "millions of rows per run" in the spec is reached by `MODE=full` (3.4 million per day), not by `make demo`.
+So one day is about 3.4 million events and about 6 minutes end to end (about 80 s download plus 255 to 282 s for `spark_clean` plus 9 to 10 s for dbt), and it fits on an 8 GB Docker VM with the caps. Hours 0 to 5 alone are 0.87 million rows, which is the demo; the "millions of rows per run" in the spec is reached by `MODE=full` (3.4 million per day), not by `make demo`.
 
-`dim_repo` has 323 more rows than distinct repos here because I loaded hours 0 to 5 and then the full day into the same date for this test; my reading is that repos renamed after hour 5 got a second version (not verified row by row). It comes from the overlapping loads, not from a normal single run.
+In an earlier test I loaded hours 0 to 5 and then the full day into the same date, and `dim_repo` had 323 more rows than distinct repos (840,386 against 840,063), which fits a rename after hour 5 opening a second version. That stack was torn down, so I did not look at the rows. On a fresh stack with only the 24-hour load, `dim_repo` has 840,063 rows, 840,063 distinct repos and 840,063 current rows, so a normal single run adds no extra versions.
 
-What went wrong before the fix: the first full-day `spark_clean` (4 GB heap, no container caps, and it cached the whole parsed frame) crashed the Docker engine twice. After the change, a first attempt on this VM was killed by the 4 GiB container cap (`oom_kill` in the cgroup events) and the engine stayed up; I had accidentally started two Spark jobs in that container at once, so I believe that was the cause, but I did not prove it. The clean single run above is the second attempt. Changes: per-container `mem_limit` equal to `memswap_limit`, no `cache()` of the parsed frame (the input is parsed three times instead), `spark.driver.maxResultSize=256m`, bounded direct memory and `-XX:+ExitOnOutOfMemoryError`.
+What went wrong before the fix (the dashboard was capped at 256 MiB in the first version of the caps; it hit that cap during ad-hoc `count(distinct)` scans I ran inside it, and a dashboard-only measurement showed 77 MiB idle and 208 MiB peak over 20 page loads, so the cap is now 384m): the first full-day `spark_clean` (4 GB heap, no container caps, and it cached the whole parsed frame) crashed the Docker engine twice. After the change, a first attempt on this VM was killed by the 4 GiB container cap (`oom_kill` in the cgroup events) and the engine stayed up; I had accidentally started two Spark jobs in that container at once, so I believe that was the cause, but I did not prove it. The clean single run above is the second attempt. Changes: per-container `mem_limit` equal to `memswap_limit`, no `cache()` of the parsed frame (the input is parsed three times instead), `spark.driver.maxResultSize=256m`, bounded direct memory and `-XX:+ExitOnOutOfMemoryError`.
 
 ### Spark UDF share
 
@@ -128,6 +129,7 @@ Re-running the same date (`airflow tasks clear gharchive_daily -s 2026-01-15 -e 
 - `ingest` finished in 1 to 2 s: `head_object` found all six keys and skipped the download.
 - `spark_clean` overwrote the existing `dt=2026-01-15` prefix through S3A: same three objects in `curated` and in `quarantine`, new modification times, same counts (good 874,353, rejected 15).
 - `dbt_build` passed 41 of 41 again.
+- Limit: rerunning the same `dt` with different, larger input (for example a late-arriving hour) can change which name wins for a repo and open a new SCD2 version. The pipeline avoids this because `make demo` and `make full` start from `down -v` and each date runs once.
 - A fingerprint taken before and after (row counts, distinct ids, and a hash sum over `fact_events` and `dim_repo_snapshot`, plus the mart sums) was identical: no duplicate events, no new `dim_repo` history rows.
 
 ## Architecture
@@ -160,7 +162,7 @@ Enforced in `spark/contract.py`, applied by `spark/clean.py`:
 
 ## Full run
 
-NOT YET MEASURED as a 7-day run. Command: `make full` (7 days from `DEMO_DATE`, 24 hourly files each, run serially). Expected profile (estimate from the single measured day above, not measured as a run): about 6.4 GB of downloads (7 times 0.9 GB), about 6 minutes per day so about 45 minutes in total, about 24 million events if the other days resemble 2026-01-15, and the same peak memory as one day since days run serially. January 2026 days are within 4% of each other in size (HEAD requests above), so the estimate is plausible for 2026-01-15 to 2026-01-21 only.
+NOT YET MEASURED as a 7-day run. Command: `make full` (7 days from `DEMO_DATE`, 24 hourly files each, run serially). The DAG runs one date at a time (`max_active_runs=1`, `depends_on_past`) and each Spark job is a fresh JVM that ends with its task, so memory pressure is per day, not cumulative (I measured one full day twice, not seven in a row). Expected profile (estimate from the measured day above, not measured as a run): about 6.4 GB of downloads (7 times 0.9 GB), about 6 minutes per day so about 45 minutes in total, about 24 million events if the other days resemble 2026-01-15, and the same peak memory as one day since days run serially. January 2026 days are within 4% of each other in size (HEAD requests above), so the estimate is plausible for 2026-01-15 to 2026-01-21 only.
 
 ## Pending AWS (Phase 2)
 
