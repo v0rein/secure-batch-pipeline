@@ -84,7 +84,7 @@ def build_session():
          .config("spark.driver.extraJavaOptions", "-XX:MaxDirectMemorySize=512m -XX:+ExitOnOutOfMemoryError"))
     ep = os.environ.get("S3_ENDPOINT_URL")
     if ep:
-        # ponytail: hadoop-aws 3.3.4 + aws-java-sdk-bundle 1.12.262 jars are baked into the image
+        # ponytail: hadoop-aws 3.3.4 + aws-java-sdk-bundle 1.12.797 jars are baked into the image
         # (docker/pipeline/Dockerfile) so runtime needs no internet; bump with pyspark's Hadoop.
         b = (b.config("spark.hadoop.fs.s3a.endpoint", ep)
              .config("spark.hadoop.fs.s3a.path.style.access", "true")

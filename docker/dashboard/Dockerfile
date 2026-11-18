@@ -2,7 +2,10 @@
 # Python 3.12 slim, pinned by digest.
 ARG PYTHON_IMAGE=python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
 
+# checkov:skip=CKV_DOCKER_7: base is pinned by tag+digest through ARG PYTHON_IMAGE; Checkov cannot resolve the ARG
 FROM ${PYTHON_IMAGE} AS base
+# Debian-security fixes the pinned digest predates (Trivy gate: fixable HIGH/CRITICAL).
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get clean && rm -rf /var/lib/apt/lists/*
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin app
 WORKDIR /app
 RUN --mount=type=bind,source=requirements-dashboard.txt,target=/tmp/requirements-dashboard.txt \
