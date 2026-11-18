@@ -76,4 +76,11 @@ def test_cli_missing_file_fails(tmp_path):
     assert _cli(tmp_path / "nope").returncode == 1
 
 def test_committed_trivyignore_is_valid():
-    assert check(str(ROOT / ".trivyignore"), date.today()) == []
+    # Independent of the real date, so an expiry passing does not turn `make test` and the `tests` job red: the CI
+    # `trivyignore` job (scripts/check_trivyignore.py with today's date) is the expiry gate. Here "today" is the day
+    # before the earliest expiry in the file, which still checks format, reasons and the 90-day spread.
+    import re
+    text = (ROOT / ".trivyignore").read_text(encoding="utf-8")
+    dates = [date.fromisoformat(d) for d in re.findall(r"expires=(\d{4}-\d{2}-\d{2})", text)]
+    assert dates
+    assert check(str(ROOT / ".trivyignore"), min(dates) - timedelta(days=1)) == []

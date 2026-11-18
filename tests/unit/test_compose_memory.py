@@ -46,6 +46,9 @@ def test_each_non_scheduler_service_has_40_percent_headroom_over_its_measured_pe
     for name, peak in MEASURED_PEAK_MIB.items():
         assert _mib(sv[name]["mem_limit"]) >= peak * 1.4, name
 
+def test_scheduler_limit_covers_its_measured_peak():
+    assert _mib(_services()["airflow-scheduler"]["mem_limit"]) >= SCHEDULER_PEAK_MIB
+
 def test_spark_heap_fits_the_scheduler():
     sv = _services()
     # the image has no .env.example, so check the compose default (.env.example mirrors it)
