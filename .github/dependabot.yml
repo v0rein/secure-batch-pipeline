@@ -1,7 +1,7 @@
 version: 2
 # Weekly, grouped, modest PR limits, 7-day cooldown on new releases (Semgrep dependabot-missing-cooldown). Digest-pinned images and SHA-pinned actions are bumped by these PRs,
 # never by hand-editing floating tags. The CI tool images are covered through .github/tools/Dockerfile (a test keeps
-# it equal to ci.yml and scripts/tfcheck.sh). Not covered (bump by hand, SECURITY.md added in a later task): the jars in
+# it equal to ci.yml and scripts/tfcheck.sh). Not covered (bump by hand, see SECURITY.md): the jars in
 # docker/pipeline/jars.txt, the Airflow constraints file, the cosign release the installer action installs.
 updates:
   # requirements*.txt in the repo root (Dependabot reads every .txt requirements file in the directory).
