@@ -1,12 +1,12 @@
 # syntax=docker/dockerfile:1
-# Airflow 3.3.2 / Python 3.12, pinned by digest. The slim variant has no provider packages (ray, litellm, authlib, ... and
-# their jars/CVEs); the DAG uses only airflow.providers.standard, and Postgres access comes from psycopg2-binary in requirements.txt.
-ARG AIRFLOW_IMAGE=apache/airflow:slim-3.3.2-python3.12@sha256:a54e7bd6c4d7a17e55cd14b0ead257877b8f8111680d2692cbdba2ff32bd3ff3
+# Airflow 3.3.2 / Python 3.12 slim, pinned by tag+digest in the two literal FROM lines below (Dependabot's docker updater
+# only rewrites literal FROM refs, not ARG-held ones; a test keeps the two lines identical). The slim variant has no
+# provider packages (ray, litellm, authlib, ... and their jars/CVEs); the DAG uses only airflow.providers.standard,
+# and Postgres access comes from psycopg2-binary in requirements.txt.
 
 # ---- jars: hadoop-aws + AWS SDK bundle, checksum-verified, so runtime needs no internet ----
 # hadoop-aws 3.3.4 was built against sdk 1.12.262; 1.12.797 (same 1.12 line) removes its bundled netty/jackson CVEs.
-# checkov:skip=CKV_DOCKER_7: base is pinned by tag+digest through ARG AIRFLOW_IMAGE; Checkov cannot resolve the ARG
-FROM ${AIRFLOW_IMAGE} AS jars
+FROM apache/airflow:slim-3.3.2-python3.12@sha256:a54e7bd6c4d7a17e55cd14b0ead257877b8f8111680d2692cbdba2ff32bd3ff3 AS jars
 ARG HADOOP_AWS_VERSION=3.3.4
 ARG AWS_SDK_VERSION=1.12.797
 ARG HADOOP_AWS_SHA256=53f9ae03c681a30a50aa17524bd9790ab596b28481858e54efd989a826ed3a4a
@@ -22,8 +22,7 @@ RUN curl -fsSL -O "https://repo1.maven.org/maven2/org/apache/hadoop/hadoop-aws/$
  && sha256sum -c /tmp/sums
 
 # ---- base: JRE, python deps (Airflow constraints), isolated dbt venv ----
-# checkov:skip=CKV_DOCKER_7: base is pinned by tag+digest through ARG AIRFLOW_IMAGE; Checkov cannot resolve the ARG
-FROM ${AIRFLOW_IMAGE} AS base
+FROM apache/airflow:slim-3.3.2-python3.12@sha256:a54e7bd6c4d7a17e55cd14b0ead257877b8f8111680d2692cbdba2ff32bd3ff3 AS base
 ARG AIRFLOW_VERSION=3.3.2
 ARG PYTHON_VERSION=3.12
 # Debian-security keeps only the current build; bump this when apt reports it gone.
@@ -48,10 +47,19 @@ RUN pip install --no-cache-dir "pip==26.3" "urllib3==2.8.0" "certifi==2026.10.23
 # Derby): removed, with their CVEs. Netty/snappy/lz4/jackson/gson get fixed releases from the jars stage (jars.txt).
 RUN cd "${PYSPARK_JARS}" \
  && rm -f mesos-*.jar spark-mesos_*.jar spark-kubernetes_*.jar kubernetes-*.jar okhttp-*.jar okio-*.jar \
-          spark-hive-thriftserver_*.jar spark-hive_*.jar hive-*.jar libthrift-*.jar derby-*.jar jline-*.jar \
+          spark-hive-thriftserver_*.jar spark-hive_*.jar hive-[bcejlmsw]*.jar libthrift-*.jar derby-*.jar jline-*.jar \
           zookeeper-*.jar zookeeper-jute-*.jar curator-*.jar \
-          netty-*-4.1.96.Final*.jar snappy-java-1.1.10.5.jar lz4-java-1.8.0.jar gson-2.2.4.jar \n          jackson-core-2.15.2.jar jackson-databind-2.15.2.jar jackson-annotations-2.15.2.jar jackson-dataformat-yaml-2.15.2.jar \n          jackson-datatype-jsr310-2.15.2.jar jackson-module-scala_2.12-2.15.2.jar
+          netty-*-4.1.96.Final*.jar snappy-java-1.1.10.5.jar lz4-java-1.8.0.jar gson-2.2.4.jar \
+          jackson-core-2.15.2.jar jackson-databind-2.15.2.jar jackson-annotations-2.15.2.jar jackson-dataformat-yaml-2.15.2.jar \
+          jackson-datatype-jsr310-2.15.2.jar jackson-module-scala_2.12-2.15.2.jar
 COPY --from=jars --chown=airflow:0 /jars/*.jar ${PYSPARK_JARS}/
+# Post-condition: `rm -f` on a glob that stops matching is silent, which would leave old and new copies of a library on
+# the classpath. Fail the build if an old version survives or two versions of one artifact sit side by side
+# (artifact id = file name with its version token cut out, so platform classifiers stay distinct).
+RUN cd "${PYSPARK_JARS}" \
+ && if ls | grep -E '^(netty-.*-4[.]1[.]96|snappy-java-1[.]1[.]10[.]5|lz4-java-1[.]8[.]0|gson-2[.]2[.]4|jackson-.*-2[.]15[.]2)'; then echo "old jar left behind" >&2; exit 1; fi \
+ && dups=$(ls *.jar | sed -E 's/-[0-9][0-9A-Za-z._]*(-|[.]jar)/\1/' | sort | uniq -d) \
+ && if [ -n "$dups" ]; then echo "duplicate artifacts: $dups" >&2; exit 1; fi
 # DuckDB httpfs (S3 reads) is downloaded here, once, into ~/.duckdb/extensions; dbt then only LOADs it, so
 # the running stack needs no internet. DuckDB verifies the extension signature on install/load.
 RUN /opt/dbt-venv/bin/python -c "import duckdb; duckdb.install_extension('httpfs')"
@@ -86,5 +94,12 @@ CMD ["pytest", "tests/", "-q"]
 
 # ---- runtime (final stage = default build target) ----
 FROM base AS runtime
+# pip is build tooling: three copies (system, user, dbt venv) vendor setuptools 70.3.0's pkg_resources (CVE-2025-47273,
+# fixed in setuptools 78.1.1, which pip has not adopted) and old bundled libs. Nothing at runtime installs packages.
+USER root
+RUN rm -rf /usr/python/lib/python3.12/site-packages/pip /usr/python/lib/python3.12/site-packages/pip-*.dist-info \
+ && rm -f /usr/python/bin/pip /usr/python/bin/pip3 /usr/python/bin/pip3.12
+USER airflow
+RUN python -m pip uninstall -y pip && /opt/dbt-venv/bin/python -m pip uninstall -y pip
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
   CMD python -c "import pipeline.storage" || exit 1

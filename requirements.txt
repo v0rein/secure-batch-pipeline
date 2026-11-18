@@ -1,6 +1,7 @@
 # Runtime deps layered on the Airflow base image; installed with Airflow's constraints file.
-# boto3/requests/psycopg2-binary pins match constraints-3.3.2 (python 3.12). psycopg2: Airflow metadata DB driver (slim base has none).
+# boto3/requests/psycopg2-binary/asyncpg pins match constraints-3.3.2 (python 3.12). Both are Airflow's Postgres metadata DB drivers (sync and async), which the slim base lacks.
 boto3==1.43.75
 requests==2.34.2
 pyspark==3.5.9
 psycopg2-binary==2.9.13
+asyncpg==0.31.0
