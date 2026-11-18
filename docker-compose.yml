@@ -17,7 +17,7 @@ x-s3-env: &s3-env
 x-airflow-env: &airflow-env
   <<: *s3-env
   MODE: ${MODE:-demo}
-  SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-4g}
+  SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-2g}
   SPARK_CORES: ${SPARK_CORES:-2}
   DEMO_DATE: ${DEMO_DATE:-2026-01-15}
   AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
@@ -41,10 +41,15 @@ x-pipeline-build: &pipeline-build
   dockerfile: docker/pipeline/Dockerfile
   target: runtime
 
+# Memory caps (see .env.example): the sum of all limits must fit the Docker VM (7.6 GiB on an 8 GB setup),
+# so a runaway Spark job is OOM-killed inside its container instead of taking the Docker engine down.
+# memswap_limit == mem_limit disables swap for the container (no swap thrash).
 x-airflow: &airflow
   <<: *hardened
   image: secure-batch-pipeline:runtime
   environment: *airflow-env
+  mem_limit: ${AIRFLOW_MEM_LIMIT:-512m}
+  memswap_limit: ${AIRFLOW_MEM_LIMIT:-512m}
   tmpfs:
     - /tmp
     # snappy (Spark parquet) dlopen()s a native lib; /tmp stays noexec, only this dir may exec.
@@ -69,6 +74,8 @@ services:
       # Single S3 identity; the same key pair is what the pipeline uses (no separate root user exists).
       AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:?set in .env}
       AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?set in .env}
+    mem_limit: ${S3_MEM_LIMIT:-1g}
+    memswap_limit: ${S3_MEM_LIMIT:-1g}
     ports:
       - "127.0.0.1:8333:8333"
     volumes: ["s3-data:/data"]
@@ -107,6 +114,8 @@ services:
     environment: *s3-env
     tmpfs: ["/tmp"]
     <<: *hardened
+    mem_limit: 256m
+    memswap_limit: 256m
     depends_on:
       minio: {condition: service_healthy}
     restart: "no"
@@ -117,6 +126,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:?set in .env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
       POSTGRES_DB: ${POSTGRES_DB:?set in .env}
+    mem_limit: ${POSTGRES_MEM_LIMIT:-256m}
+    memswap_limit: ${POSTGRES_MEM_LIMIT:-256m}
     volumes: ["pg-data:/var/lib/postgresql/data"]
     tmpfs: ["/tmp", "/var/run/postgresql"]
     # Entrypoint chowns the data dir and drops to the postgres user, so it needs these caps.
@@ -178,6 +189,9 @@ services:
   airflow-scheduler:
     <<: *airflow
     command: ["scheduler"]
+    # The scheduler container runs LocalExecutor tasks, so Spark (driver heap + JVM overhead + tmpfs) and dbt live here.
+    mem_limit: ${SCHEDULER_MEM_LIMIT:-4g}
+    memswap_limit: ${SCHEDULER_MEM_LIMIT:-4g}
     healthcheck:
       test: ["CMD-SHELL", "airflow jobs check --job-type SchedulerJob --local"]
       interval: 30s
@@ -194,6 +208,8 @@ services:
     <<: *hardened
     environment:
       WAREHOUSE_PATH: /data/warehouse.duckdb
+    mem_limit: ${DASHBOARD_MEM_LIMIT:-256m}
+    memswap_limit: ${DASHBOARD_MEM_LIMIT:-256m}
     ports:
       - "127.0.0.1:${DASHBOARD_PORT:-8501}:8501"
     # Read-only: the Airflow dbt task is the only writer. No depends_on; the page shows a message until marts exist.

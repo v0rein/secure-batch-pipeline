@@ -34,44 +34,53 @@ def clean(spark, in_path, out_path, quarantine_path, dt, max_reject_rate=0.01):
     missing = F.concat_ws(",", *[F.when(F.col(f"e.{c}").isNull(), F.lit(c)) for c in REQUIRED])
     p = p.withColumn("reason", F.when(F.col("e").isNull(), F.lit("unparseable"))
                      .when(F.col("tm").isNotNull(), F.concat(F.lit("type_mismatch:"), F.col("tm")))
-                     .when(missing != "", F.concat(F.lit("null_required:"), missing))).cache()
-    try:
-        bad = p.filter("reason IS NOT NULL").select("raw", "reason")
-        ok = p.filter("reason IS NULL")
-        known = F.array(*[F.lit(n) for n in SCHEMA.fieldNames() + KNOWN_EXTRA])
-        extra = ok.filter(F.size(F.array_except(F.map_keys("m"), known)) > 0).count()
-        rejected = bad.count()
-        total = p.count()
+                     .when(missing != "", F.concat(F.lit("null_required:"), missing)))
+    # ponytail: no cache()/persist(). Caching the parsed frame spills to SPARK_LOCAL_DIRS, which is a tmpfs
+    # (counted against the container's memory), and a 24-hour day crashed the Docker engine. Instead the
+    # gzip input is parsed three times: one counting pass, the quarantine write, the curated write.
+    # Cost: roughly 3x the parse CPU (measured in the README). Add back a cache only with disk-backed
+    # local dirs, or when input is splittable/columnar.
+    known = F.array(*[F.lit(n) for n in SCHEMA.fieldNames() + KNOWN_EXTRA])
+    ok_extra = (F.col("reason").isNull()
+                & (F.size(F.array_except(F.map_keys("m"), known)) > 0))
+    counts = p.agg(F.count(F.lit(1)).alias("total"),
+                   F.count(F.when(F.col("reason").isNotNull(), 1)).alias("rejected"),
+                   F.count(F.when(ok_extra, 1)).alias("extra")).first()
+    total, rejected, extra = counts["total"], counts["rejected"], counts["extra"]
 
-        # Write straight to <path>/dt=<dt> with overwrite: replaces the dir even when empty.
-        # (Dynamic partition overwrite would leave a stale partition when no rows arrive.)
-        bad.write.mode("overwrite").parquet(f"{quarantine_path}/dt={dt}")
-        if rejected:
-            log.warning("rejected %d of %d rows for dt=%s", rejected, total, dt)
-        if total and rejected / total > max_reject_rate:
-            raise ContractViolation(f"{rejected}/{total} rows rejected > {max_reject_rate}")
+    # Write straight to <path>/dt=<dt> with overwrite: replaces the dir even when empty.
+    # (Dynamic partition overwrite would leave a stale partition when no rows arrive.)
+    p.filter("reason IS NOT NULL").select("raw", "reason").write.mode("overwrite").parquet(
+        f"{quarantine_path}/dt={dt}")
+    if rejected:
+        log.warning("rejected %d of %d rows for dt=%s", rejected, total, dt)
+    if total and rejected / total > max_reject_rate:
+        raise ContractViolation(f"{rejected}/{total} rows rejected > {max_reject_rate}")
 
-        good = ok.select(
-            "e.id", "e.type",
-            F.col("e.actor.id").alias("actor_id"), F.col("e.actor.login").alias("actor_login"),
-            F.col("e.repo.id").alias("repo_id"), F.col("e.repo.name").alias("repo_name"),
-            F.col("e.public").alias("public"), "e.created_at",
-        ).dropDuplicates(["id"])
-        n = good.count()
-        good.write.mode("overwrite").parquet(f"{out_path}/dt={dt}")
-        log.info("dt=%s good=%d rejected=%d extra_field_rows=%d", dt, n, rejected, extra)
-        return CleanResult(n, rejected, extra)
-    finally:
-        p.unpersist()
-
+    good = p.filter("reason IS NULL").select(
+        "e.id", "e.type",
+        F.col("e.actor.id").alias("actor_id"), F.col("e.actor.login").alias("actor_login"),
+        F.col("e.repo.id").alias("repo_id"), F.col("e.repo.name").alias("repo_name"),
+        F.col("e.public").alias("public"), "e.created_at",
+    ).dropDuplicates(["id"])
+    good_path = f"{out_path}/dt={dt}"
+    good.write.mode("overwrite").parquet(good_path)
+    # Count from the written parquet (footers only) instead of a fourth parse of the input.
+    n = spark.read.schema(good.schema).parquet(good_path).count()
+    log.info("dt=%s good=%d rejected=%d extra_field_rows=%d", dt, n, rejected, extra)
+    return CleanResult(n, rejected, extra)
 
 def build_session():
     # ponytail: local mode runs everything in the driver JVM; the 1g default OOMs on real
     # hourly files (gzip is unsplittable), and local[*] runs one memory-hungry parquet writer per core.
-    # Tune via SPARK_DRIVER_MEMORY / SPARK_CORES; move to a cluster for more.
+    # Tune via SPARK_DRIVER_MEMORY / SPARK_CORES (and compose SCHEDULER_MEM_LIMIT); move to a cluster for more.
     b = (SparkSession.builder.appName("clean")
          .master(f"local[{os.environ.get('SPARK_CORES', '2')}]")
-         .config("spark.driver.memory", os.environ.get("SPARK_DRIVER_MEMORY", "4g")))
+         .config("spark.driver.memory", os.environ.get("SPARK_DRIVER_MEMORY", "2g"))
+         # Only small aggregates reach the driver. Bounded direct memory and exit-on-OOM make a Spark
+         # OOM kill the JVM inside its container (compose mem_limit) instead of hanging the host.
+         .config("spark.driver.maxResultSize", "256m")
+         .config("spark.driver.extraJavaOptions", "-XX:MaxDirectMemorySize=512m -XX:+ExitOnOutOfMemoryError"))
     ep = os.environ.get("S3_ENDPOINT_URL")
     if ep:
         # ponytail: hadoop-aws 3.3.4 + aws-java-sdk-bundle 1.12.262 jars are baked into the image
