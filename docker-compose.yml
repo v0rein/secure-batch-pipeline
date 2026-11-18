@@ -31,6 +31,9 @@ x-airflow-env: &airflow-env
   AIRFLOW__CORE__LOAD_EXAMPLES: "false"
   # dbt writes target/ and logs/ next to the project by default; the root FS is read-only.
   DBT_TARGET_PATH: /tmp/dbt-target
+  # dbt's DBT_ENV_SECRET_ prefix keeps these out of its logs (dbt/profiles.yml).
+  DBT_ENV_SECRET_S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set in .env}
+  DBT_ENV_SECRET_S3_SECRET_KEY: ${S3_SECRET_KEY:?set in .env}
   DBT_LOG_PATH: /tmp/dbt-logs
 
 x-pipeline-build: &pipeline-build
