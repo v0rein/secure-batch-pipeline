@@ -4,19 +4,29 @@
 > Written and statically checked only (`fmt`, `validate`, Checkov). No plan has ever run against AWS.
 
 Creates: three S3 buckets (`raw`, `curated`, `quarantine`; the pipeline also writes a quarantine location), one KMS key
-(rotation on, alias `alias/<name_prefix>-data`), the GitHub OIDC provider and one least-privilege role.
+(rotation on, alias `alias/<name_prefix>-data`), the GitHub OIDC provider and two least-privilege roles (write and read-only plan).
 Bucket names: `<name_prefix>-<account-id>-<raw|curated|quarantine>` (account id from `aws_caller_identity`, resolved at plan time only).
 
 Controls on every bucket: versioning, SSE-KMS with bucket key, all four public-access blocks, lifecycle (abort multipart after 7 days, noncurrent versions expire after 30 days; current objects are never expired).
 
-Role trust: audience `sts.amazonaws.com`, `sub` exact-matched to `repo:<github_repo>:ref:refs/heads/main` and `repo:<github_repo>:pull_request`. A `repo:...:*` wildcard would also admit tags, any branch and any environment. Policy: S3 list/get/put/delete on the three buckets, `kms:Decrypt/GenerateDataKey/DescribeKey` on the one key. No IAM, EC2 or account-wide rights.
+Two roles, split so that a pull request can never write:
 
-Phase 2 note: the same role serves smoke tests and CI plan. A separate read-only plan role (state read, `Describe*`/`Get*`/`List*`) would be wiser for `pull_request` runs. Not built yet.
+- **Write role** `<name_prefix>-pipeline` (pipeline and smoke test): trust is `StringEquals` on audience `sts.amazonaws.com`, `sub` = `repo:<github_repo>:ref:refs/heads/main` only, and `job_workflow_ref` = `<github_repo>/.github/workflows/<workflow_file>@refs/heads/main` (variable `workflow_file`, default `ci.yml`). `pull_request` is not trusted: a PR workflow file comes from the PR branch, so anyone with repo write access could edit it and get Put/Delete on the buckets, bypassing review. Never use `pull_request_target` with a checkout of fork code (its `sub` is the main ref, which this role trusts). Policy: S3 list/get/put/delete on the three buckets, `kms:Decrypt/GenerateDataKey/DescribeKey` on the one key. No IAM, EC2 or account-wide rights. The key policy additionally requires `kms:ViaService = s3.<region>.amazonaws.com` and `kms:CallerAccount`.
+- **Plan role** `<name_prefix>-plan` (CI `terraform plan` on pull requests): trust is `StringEquals` on audience and `sub` = `repo:<github_repo>:pull_request`. Read-only: S3 bucket-configuration `Get*` on the three buckets, `GetObject` on the state key only (variables `state_bucket`, `state_key`), `kms:DescribeKey/GetKeyRotationStatus/GetKeyPolicy/ListResourceTags` on the key, `iam:Get*/List*` on the two roles and the OIDC provider. No Put/Delete, no `kms:Decrypt/GenerateDataKey`. **This policy is a best-effort Phase 2 starting point:** exact refresh permissions cannot be verified offline, so tighten or extend it after the first real plan.
+
+Optional hardening, not implemented: gate the write role behind a GitHub Environment with required reviewers and change its `sub` to `repo:<github_repo>:environment:<name>`. A `repository_id` condition (the numeric id, `token.actions.githubusercontent.com:repository_id`) survives repo renames and owner takeovers.
+
+Gotchas:
+
+- An account holds one OIDC provider per URL. If the GitHub provider already exists, apply fails with `EntityAlreadyExists`; import it first:
+  `terraform import aws_iam_openid_connect_provider.github arn:aws:iam::<account-id>:oidc-provider/token.actions.githubusercontent.com`
+- `sub` matching is case-sensitive: `github_repo` must match GitHub's casing exactly.
+- Buckets also get ownership `BucketOwnerEnforced` (ACLs off) and a policy denying `aws:SecureTransport=false`.
 
 ## Local checks (no AWS credentials)
 
 ```bash
-bash scripts/tfcheck.sh   # fmt -check, init -backend=false, validate, Checkov (pinned Docker images)
+bash scripts/tfcheck.sh   # fmt -check, init -backend=false, validate, Checkov (pinned Docker images); exits non-zero on any failure
 ```
 
 Checkov suppressions are inline in `main.tf`, each with a reason (KMS key-policy `*` is self-referential; no access logging, replication or notifications for a no-compute portfolio).
@@ -49,15 +59,15 @@ Cost: effectively zero (a few KB of state, KMS key about 1 USD/month while it ex
 4. Review and apply (`github_repo` is `owner/secure-batch-pipeline`; `name_prefix` 3-24 chars of `a-z0-9-`):
 
    ```bash
-   terraform plan  -var github_repo=OWNER/secure-batch-pipeline -var name_prefix=sbp
-   terraform apply -var github_repo=OWNER/secure-batch-pipeline -var name_prefix=sbp
+   terraform plan  -var github_repo=OWNER/secure-batch-pipeline -var name_prefix=sbp -var state_bucket=$STATE_BUCKET
+   terraform apply -var github_repo=OWNER/secure-batch-pipeline -var name_prefix=sbp -var state_bucket=$STATE_BUCKET
    ```
-5. Read `terraform output role_arn` and store it as a GitHub Actions variable for the OIDC workflow (Phase 2). No long-lived keys.
+5. Read `terraform output pipeline_role_arn` and `plan_role_arn` and store them as GitHub Actions variables for the OIDC workflows (Phase 2); the write workflow must be `.github/workflows/<workflow_file>` on `main`. No long-lived keys.
 
 ## Destroy
 
 ```bash
-terraform destroy -var github_repo=OWNER/secure-batch-pipeline -var name_prefix=sbp
+terraform destroy -var github_repo=OWNER/secure-batch-pipeline -var name_prefix=sbp -var state_bucket=$STATE_BUCKET
 ```
 
 Buckets are versioned and not `force_destroy`: empty all versions and delete markers first, or destroy fails by design.
