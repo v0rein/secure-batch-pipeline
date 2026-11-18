@@ -93,7 +93,9 @@ def check(text):
             bad.append(f"{jn}: job-level if not allowed: {cond}")
         for s in job.get("steps", []):
             cond = s.get("if")
-            if cond is not None and not (jn == "images" and str(cond).strip() == " && ".join(PUSH_MAIN)):
+            publish = bool(re.search(r"docker push|docker login|cosign (sign|attest|verify)", s.get("run", ""))) \
+                or str(s.get("uses", "")).startswith("sigstore/cosign-installer@")
+            if cond is not None and not (jn == "images" and publish and str(cond).strip() == " && ".join(PUSH_MAIN)):
                 bad.append(f"{jn}: step {s.get('name')!r} if not allowed: {cond}")
             run = s.get("run", "")
             if BYPASS.search(run):
@@ -307,6 +309,9 @@ MUTATIONS = {
     "images build step if always()": _sub(r"(      - name: Build runtime target[^\n]*\n)", r"\g<1>        if: always()\n"),
     "images scan step if always()": _sub(r"(      - name: Trivy image scan[^\n]*\n)", r"\g<1>        if: always()\n"),
     "images push guard weakened to always()": _sub(r"(?m)^(      - name: Push, record the registry digest\n\s+if: ).*$", r"\g<1>always()"),
+    "push-main guard on the trivy image scan": _sub(r"(      - name: Trivy image scan[^\n]*\n)", r"\g<1>        if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n"),
+    "push-main guard on the SBOM step": _sub(r"(      - name: SBOM \(CycloneDX\)\n)", r"\g<1>        if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n"),
+    "push-main guard on the image build": _sub(r"(      - name: Build runtime target[^\n]*\n)", r"\g<1>        if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n"),
     "ci-ok if weakened": _sub(r"(?m)^    if: always\(\)$", "    if: always() && false"),
     "gate job disabled": _sub(r"(  semgrep:\n    name: semgrep \(SAST\)\n)", r"\g<1>    if: false\n"),
     "gitleaks without --redact": _sub(r" --redact", ""),
