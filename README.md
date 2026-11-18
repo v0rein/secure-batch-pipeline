@@ -6,7 +6,7 @@ Security CI gates and the vulnerability policy: see `SECURITY.md` (written in a 
 
 ## Prerequisites
 
-- Docker with Compose v2. Give the Docker VM at least 8 GB RAM (the demo peaked at about 4.9 GiB across all containers; see [measured numbers](#measured-demo-numbers)).
+- Docker with Compose v2. Give the Docker VM at least 8 GB RAM (the demo peaked at about 4.8 GiB across all containers; see [measured numbers](#measured-demo-numbers)).
 - Disk: `docker images` lists about 5.3 GB (pipeline), 0.9 GB (dashboard), 1.1 GB (SeaweedFS) and 0.4 GB (Postgres); shared layers are stored once, so allow up to about 8 GB (estimate). The demo data is 0.22 GB of downloads and 0.04 GB of Parquet.
 - `make` to use the Makefile. Windows has no `make` by default: `choco install make` or `scoop install make`. Without it, run the commands under [Without make](#without-make).
 - Internet for the first run (GH Archive downloads, image pulls).
