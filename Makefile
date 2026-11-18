@@ -14,8 +14,13 @@ DEMO_DATE ?= $(shell sed -n 's/^DEMO_DATE=//p' .env.example)
 	  echo "AIRFLOW_ADMIN_PASSWORD=$$(rand | tr -d '=+/')"; \
 	} > $$t && mv $$t .env || { rm -f $$t; exit 1; }
 
-test: .env
-	docker compose run --rm --no-deps --build pipeline pytest tests/ -q
+# -rs prints skip reasons: the dashboard tests skip in the pipeline image and really run in test-dashboard.
+test: .env test-dashboard
+	docker compose run --rm --no-deps --build pipeline pytest tests/ -q -rs
+
+# Builds the dashboard image's test stage (pytest runs during the build and fails it on any skip/failure). CI (Task 9) must build this stage too.
+test-dashboard:
+	docker build --target test -f docker/dashboard/Dockerfile .
 
 # demo and full both start from `down -v`: a DAG run that already succeeded with the other mode's
 # hour range is never re-run, so switching modes would silently leave partial (demo then full)
@@ -43,4 +48,4 @@ define UNPAUSE
 	done; echo "gharchive_daily was not parsed in time" >&2; exit 1
 endef
 
-.PHONY: test demo full down
+.PHONY: test test-dashboard demo full down

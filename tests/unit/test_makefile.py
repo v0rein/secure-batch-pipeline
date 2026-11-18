@@ -18,3 +18,9 @@ def test_env_recipe_is_atomic_and_generates_secrets():
     for k in ("AIRFLOW_FERNET_KEY", "AIRFLOW_API_SECRET", "AIRFLOW_JWT_SECRET", "AIRFLOW_ADMIN_PASSWORD"):
         assert k in MAKEFILE
     assert "mv $$t .env" in MAKEFILE
+
+def test_make_test_runs_dashboard_stage_and_shows_skips():
+    # The dashboard tests skip in the pipeline image; green there must not hide that they ran elsewhere.
+    assert "test-dashboard" in _prereqs("test")
+    assert re.search(r"^test-dashboard:\n\tdocker build --target test -f docker/dashboard/Dockerfile \.$", MAKEFILE, re.M)
+    assert re.search(r"pytest tests/ -q -rs$", MAKEFILE, re.M)
