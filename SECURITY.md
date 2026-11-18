@@ -55,7 +55,7 @@ Format, one per line: `CVE-XXXX-YYYY  # reason; expires=YYYY-MM-DD`.
 
 - A reason is required. By convention it names the condition the advisory needs and why this batch job does not meet it (or says what was not checked); only review enforces that. The script checks just that the reason is non-empty.
 - Expiry is at most 90 days ahead. `check_trivyignore.py` fails the `trivyignore` job on a missing reason, a malformed or past date, or a date beyond 90 days. `expires == today` is still valid.
-- All 67 current entries expire on **2027-02-16**. The `trivyignore` job turns red from 2027-02-17 (`ci-ok` with it) unless they are renewed or removed.
+- All 67 current entries expire on **2027-02-16**. The `trivyignore` job turns red from 2027-02-17 (and `ci-ok` with it; `images` is then skipped because it needs every gate) unless they are renewed or removed. The unit test that checks the committed file does not use the real date, so `make test` and the `tests` job stay green; the `trivyignore` job is the only expiry gate.
 - Renewing means editing the date. The control is therefore review, not cryptography: nothing stops a reviewer from approving a bumped date without re-checking. The reasons and the 90-day cap make a silent renewal visible in the diff, nothing more.
 - IDs apply globally to every scan that reads the file, not per package or image. An ID listed for one library also hides the same advisory in another.
 

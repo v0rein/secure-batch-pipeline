@@ -1,6 +1,7 @@
 SHELL := /bin/bash
 export MSYS_NO_PATHCONV := 1
-DEMO_DATE ?= $(shell sed -n 's/^DEMO_DATE=//p' .env.example)
+# Compose reads .env, so the echo does too once it exists (.env.example before the first run).
+DEMO_DATE ?= $(shell f=.env; [ -f .env ] || f=.env.example; sed -n 's/^DEMO_DATE=//p' $$f)
 
 # .env = .env.example (minus the three fixed dev credentials) + per-clone random secrets, including the S3 key pair
 # and the Postgres password (alphanumeric only: the password sits in a connection URL). Built in a temp file and moved
