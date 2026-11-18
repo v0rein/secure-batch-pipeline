@@ -83,11 +83,11 @@ RUN --mount=type=bind,source=requirements.txt,target=/tmp/req/requirements.txt  
 COPY --chown=airflow:0 pytest.ini Makefile docker-compose.yml ./
 COPY --chown=airflow:0 docker/ docker/
 COPY --chown=airflow:0 tests/ tests/
-# Static guardrail tests read these (terraform, workflows, trivyignore script).
+# Static guardrail tests read these (terraform, workflows, trivyignore script, SECURITY.md).
 COPY --chown=airflow:0 terraform/ terraform/
 COPY --chown=airflow:0 scripts/ scripts/
 COPY --chown=airflow:0 .github/ .github/
-COPY --chown=airflow:0 .trivyignore ./
+COPY --chown=airflow:0 .trivyignore SECURITY.md ./
 # Airflow's entrypoint would treat `pytest` as an airflow subcommand.
 ENTRYPOINT []
 CMD ["pytest", "tests/", "-q"]
