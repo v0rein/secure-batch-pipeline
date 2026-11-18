@@ -13,9 +13,6 @@ from spark.contract import KNOWN_EXTRA, REQUIRED, SCHEMA, ContractViolation, typ
 
 log = logging.getLogger(__name__)
 
-# ponytail: with hadoop-aws 3.3.4 matching pyspark 3.5.x bundled Hadoop; bump together.
-HADOOP_AWS = "org.apache.hadoop:hadoop-aws:3.3.4"
-
 
 @dataclass
 class CleanResult:
@@ -69,15 +66,21 @@ def clean(spark, in_path, out_path, quarantine_path, dt, max_reject_rate=0.01):
 
 
 def build_session():
-    b = SparkSession.builder.appName("clean")
+    # ponytail: local mode runs everything in the driver JVM; the 1g default OOMs on real
+    # hourly files (gzip is unsplittable), and local[*] runs one memory-hungry parquet writer per core.
+    # Tune via SPARK_DRIVER_MEMORY / SPARK_CORES; move to a cluster for more.
+    b = (SparkSession.builder.appName("clean")
+         .master(f"local[{os.environ.get('SPARK_CORES', '2')}]")
+         .config("spark.driver.memory", os.environ.get("SPARK_DRIVER_MEMORY", "4g")))
     ep = os.environ.get("S3_ENDPOINT_URL")
     if ep:
-        b = (b.config("spark.jars.packages", HADOOP_AWS)
-             .config("spark.hadoop.fs.s3a.endpoint", ep)
+        # ponytail: hadoop-aws 3.3.4 + aws-java-sdk-bundle 1.12.262 jars are baked into the image
+        # (docker/pipeline/Dockerfile) so runtime needs no internet; bump with pyspark's Hadoop.
+        b = (b.config("spark.hadoop.fs.s3a.endpoint", ep)
              .config("spark.hadoop.fs.s3a.path.style.access", "true")
              .config("spark.hadoop.fs.s3a.connection.ssl.enabled", str(ep.startswith("https")).lower())
              .config("spark.hadoop.fs.s3a.aws.credentials.provider",
-                     "org.apache.hadoop.fs.s3a.EnvironmentVariableCredentialsProvider"))
+                     "com.amazonaws.auth.EnvironmentVariableCredentialsProvider"))
     return b.getOrCreate()
 
 
