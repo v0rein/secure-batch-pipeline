@@ -1,8 +1,8 @@
 # Secrets come only from .env (gitignored; copy .env.example). All published ports bind to loopback.
 # Hardening: cap_drop ALL + no-new-privileges + read_only everywhere; exceptions are noted inline.
 
-# Every service gets read_only/cap_drop ALL/no-new-privileges. Only `minio` (SeaweedFS) and
-# `postgres` add back the few caps their root-start entrypoints need to chown and drop user.
+# Every service gets read_only/cap_drop ALL/no-new-privileges. Only `minio` (SeaweedFS)
+# add back the few caps its root-start entrypoint needs to chown and drop user (Postgres runs as uid 70 and needs none).
 x-hardened: &hardened
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
@@ -135,9 +135,10 @@ services:
     memswap_limit: ${POSTGRES_MEM_LIMIT:-192m}
     volumes: ["pg-data:/var/lib/postgresql/data"]
     tmpfs: ["/tmp", "/var/run/postgresql"]
-    # Entrypoint chowns the data dir and drops to the postgres user, so it needs these caps.
+    # Runs as the image's postgres user (uid 70) from the start, so the entrypoint never chowns or calls gosu and no
+    # capability is needed. The named volume is created owned by uid 70 (Docker copies the image dir's ownership).
+    user: "70:70"
     cap_drop: [ALL]
-    cap_add: [CHOWN, SETUID, SETGID, FOWNER, DAC_OVERRIDE]
     security_opt: ["no-new-privileges:true"]
     read_only: true
     healthcheck:
