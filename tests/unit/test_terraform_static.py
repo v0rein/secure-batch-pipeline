@@ -104,6 +104,18 @@ def check(src):
             if r not in allowed:
                 bad.append(f"pipeline: resource not allowed: {r}")
 
+    # 2b. the IAM statement that grants the key is what limits it (the key policy's root statement delegates to IAM),
+    # so it must carry the ViaService and CallerAccount conditions itself, in the key policy too.
+    for doc, sid in (("pipeline", '"UseDataKey"'), ("kms", '"PipelineRoleUse"')):
+        (st,) = [s for s in _statements(src, doc) if _scalar(s, "sid") == sid]
+        conds = {c["var"]: c for c in _conditions(st)}
+        via = conds.get('"kms:ViaService"')
+        acct = conds.get('"kms:CallerAccount"')
+        if not via or via["test"] != '"StringEquals"' or via["values"] != ['"s3.${var.region}.amazonaws.com"']:
+            bad.append(f"{doc}: {sid} lacks kms:ViaService = s3.<region>.amazonaws.com")
+        if not acct or acct["test"] != '"StringEquals"' or acct["values"] != ["data.aws_caller_identity.current.account_id"]:
+            bad.append(f"{doc}: {sid} lacks kms:CallerAccount = this account")
+
     # 3. plan policy: read-only, never "*" resource.
     for st in _statements(src, "plan"):
         for a in _items(st, "actions") or []:
@@ -184,6 +196,10 @@ MUTATIONS = {
     "plan can put": _sub(r'"s3:GetReplicationConfiguration",', '"s3:GetReplicationConfiguration", "s3:PutObject",'),
     "plan can decrypt": _sub(r'"kms:GetKeyPolicy"', '"kms:Decrypt"'),
     "plan can delete": _sub(r'"iam:GetRole"', '"iam:DeleteRole"'),
+    "IAM UseDataKey loses ViaService": _sub(r'(?s)(sid\s*=\s*"UseDataKey".*?variable\s*=\s*")kms:ViaService"', r'\g<1>kms:Other"'),
+    "IAM UseDataKey loses CallerAccount": _sub(r'(?s)(sid\s*=\s*"UseDataKey".*?variable\s*=\s*")kms:CallerAccount"', r'\g<1>kms:Other"'),
+    "IAM UseDataKey ViaService widened": _sub(r'(?s)(sid\s*=\s*"UseDataKey".*?kms:ViaService"\s*values\s*=\s*)\["[^"]*"\]', r'\g<1>["*"]'),
+    "key policy loses ViaService": _sub(r'(?s)(sid\s*=\s*"PipelineRoleUse".*?variable\s*=\s*")kms:ViaService"', r'\g<1>kms:Other"'),
     "plan wildcard resource": _sub(r"resources\s*=\s*\[aws_iam_openid_connect_provider\.github\.arn\]", 'resources = ["*"]'),
     "no TLS deny": _sub(r"aws:SecureTransport", "aws:Other"),
 }

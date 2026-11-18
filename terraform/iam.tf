@@ -68,6 +68,18 @@ data "aws_iam_policy_document" "pipeline" {
     sid       = "UseDataKey"
     actions   = ["kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey"]
     resources = [aws_kms_key.data.arn]
+    # The key policy's root statement delegates to IAM, so this identity statement is what actually limits use of
+    # the key: only through S3 in this region and only within this account (same conditions as the key policy).
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["s3.${var.region}.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "kms:CallerAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
   }
 }
 
