@@ -19,7 +19,7 @@ ENV PYTHONPATH=/app \
     STREAMLIT_SERVER_PORT=8501
 COPY dashboard/ dashboard/
 
-# ---- test: `make test-dashboard` = `docker build --target test`. Pytest runs during the build; CI (Task 9) must build this stage. ----
+# ---- test: `make test-dashboard` = `docker build --target test`. Pytest runs during the build; the `tests` job in CI builds this stage via `make test`. ----
 FROM base AS test
 ENV DASHBOARD_STRICT=1
 RUN --mount=type=bind,source=requirements-dashboard.txt,target=/tmp/req/requirements-dashboard.txt \

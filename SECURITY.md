@@ -29,15 +29,15 @@ Use GitHub's private "Report a vulnerability" (security advisories) on the repos
 
 Notes on coverage:
 
-- Checkov and Trivy have no `docker-compose.yml` scanner for the hardening settings. Compose hardening (cap_drop, read-only root, memory limits, loopback ports, postgres user) is covered by the unit tests, which run in `tests`.
+- Checkov and Trivy have no `docker-compose.yml` scanner for the hardening settings. Compose hardening is enforced by unit tests that run in `tests`: `tests/unit/test_compose_hardening.py` checks every service for `cap_drop: [ALL]`, `read_only: true`, `no-new-privileges:true` and loopback-only published ports, allows `cap_add` only on the SeaweedFS service (`CHOWN`, `SETUID`, `SETGID`), and has mutation tests proving each rule can fail; `test_compose_memory.py` checks the memory limits; `test_exception_premises.py` checks the Postgres user.
 - `--ignore-unfixed` applies to `trivy-fs`, `upstream-images` and the image scan: a vulnerability with no fixed release does not fail the build. It does not apply to `trivy config`.
-- `tests/unit/test_workflows.py` checks `ci.yml` itself with an allow-list of guardrails (SHA-pinned actions, empty top-level permissions, no `pull_request_target`, flags on every gate command, publish steps guarded to push on `main`, exact Cosign identity) and proves each guardrail can fail with mutation tests. `tests/unit/test_terraform_static.py` does the same for the IAM code.
+- `tests/unit/test_workflows.py` checks `ci.yml` itself: SHA-pinned actions, empty top-level permissions, no `pull_request_target`, exit-code, severity and ignore flags on the Trivy, Semgrep and gitleaks commands, publish steps guarded to push on `main`, an allow-list for `if:` conditions, the exact Cosign identity. Each of these has at least one mutation test that weakens a copy of `ci.yml` and must be flagged; the test file lists them, and anything it does not list is not checked. `tests/unit/test_terraform_static.py` does the same for the IAM code.
 
 ## Pipeline and container hardening
 
 CI workflow:
 
-- Actions are pinned to full commit SHAs with a version comment. Dependabot proposes bumps.
+- Actions are pinned to full commit SHAs with a version comment. Dependabot is configured to propose bumps (its parsing of `dependabot.yml` has not run; see the unproven list below).
 - `permissions: {}` at the top; each job lists what it needs (`contents: read`). `packages: write` and `id-token: write` exist only on `images`, and every step that uses them is guarded by `github.event_name == 'push' && github.ref == 'refs/heads/main'`.
 - No `pull_request_target` and no `workflow_run` trigger. Checkout uses `persist-credentials: false`. The only secret used is `GITHUB_TOKEN`, passed through `env`, never interpolated into a script.
 - The concurrency group cancels superseded pull request runs only; runs on `main` and scheduled runs get their own group.
@@ -46,14 +46,14 @@ Containers (`docker-compose.yml`):
 
 - `cap_drop: [ALL]`, `no-new-privileges`, read-only root filesystem on every service. SeaweedFS adds back `CHOWN`, `SETUID`, `SETGID` (its entrypoint starts as root, chowns `/data`, then drops to uid 1000). Postgres runs as uid 70 with no added capabilities. No other service adds capabilities.
 - Per-container memory limits with swap disabled; published ports bind to `127.0.0.1`.
-- The runtime images need no internet: Spark jars are checksum-verified at build time and the DuckDB `httpfs` extension is installed at build time. Base images are pinned by digest. The pipeline image runs as the `airflow` user; `pip` is removed from the runtime stage.
+- No package, jar or extension is downloaded at run time (only the GH Archive input download in `ingest` needs the network): the hadoop-aws, AWS SDK and `jars.txt` jars are checksum-verified at build time, pyspark's own jars come from pip, and the DuckDB `httpfs` extension is installed at build time. Base images are pinned by digest. The pipeline image runs as the `airflow` user; `pip` is removed from the runtime stage.
 - S3 emulator: SeaweedFS (not MinIO, which has no pullable official image); see [ADR 0001](docs/adr/0001-s3-emulator-image.md).
 
 ## Vulnerability exceptions (`.trivyignore`)
 
 Format, one per line: `CVE-XXXX-YYYY  # reason; expires=YYYY-MM-DD`.
 
-- A reason is required and must name the condition the advisory needs and why this batch job does not meet it (or say plainly that it is reachable but low risk).
+- A reason is required. By convention it names the condition the advisory needs and why this batch job does not meet it (or says what was not checked); only review enforces that. The script checks just that the reason is non-empty.
 - Expiry is at most 90 days ahead. `check_trivyignore.py` fails the `trivyignore` job on a missing reason, a malformed or past date, or a date beyond 90 days. `expires == today` is still valid.
 - All 67 current entries expire on **2027-02-16**. The `trivyignore` job turns red from 2027-02-17 (`ci-ok` with it) unless they are renewed or removed.
 - Renewing means editing the date. The control is therefore review, not cryptography: nothing stops a reviewer from approving a bumped date without re-checking. The reasons and the 90-day cap make a silent renewal visible in the diff, nothing more.
@@ -64,13 +64,13 @@ Current entries (all have a fixed release that this repo cannot take yet, except
 | Group | Count | Why it is listed |
 |---|---|---|
 | netty inside `aws-java-sdk-bundle` 1.12.797 | 12 | Relocated private copy of netty; 1.12.797 is the newest 1.12 release and S3A uses the Apache HTTP client, not the SDK's netty async path, so the vulnerable codecs are not on the request path (CVE-2026-42584 and CVE-2026-42587 would become reachable if S3A were switched to the netty client) |
-| Hadoop 3.3.4 `hadoop-client-runtime` and `parquet-jackson` (shaded libraries: protobuf, jackson, avro, json-smart, jetty, jline, kerby and others) | 26 | Spark 3.5.9 pins Hadoop 3.3.4; each entry states a missing precondition (no Hadoop RPC peer, no Avro input, no Jetty, telnet or KDC server started), which is an argument about this job, not a fix |
+| Hadoop 3.3.4 `hadoop-client-runtime` and `parquet-jackson` (shaded libraries: protobuf, jackson, avro, json-smart, jetty, jline, kerby and others) | 26 | Spark 3.5.9 pins Hadoop 3.3.4; each entry gives the advisory's precondition and why this job does not meet it, or says what was not verified (for the jackson entries, whether the shaded copies use the affected parser or mapper was not checked inside the jars); that is an argument about this job, not a fix |
 | Spark 3.5.9 own jars (aircompressor, jetty-security, guava) | 3 | The fix is in Spark 4.x; the reasons depend on local mode, parquet-only input written by the same job, and `spark.ui.enabled` being `false` (a unit test pins it) |
 | `gosu` binary in the upstream Postgres image (Go standard library) | 26 | The binary is present but never run because compose starts the container as uid 70 and the entrypoint calls `gosu` only as root (a unit test pins `user: "70:70"` and no `cap_add`); the fix needs an upstream rebuild |
 
 The 67 entries are the IDs; the scanners report more findings than IDs because one advisory can hit several jars.
 
-Upgrade plan. The real fix is Spark 4.x with Hadoop 3.4.x. It needs Java 17 or newer (the image already uses 17) and changes to S3A configuration and the AWS SDK (v2) and is not done. I checked one shortcut: replacing `hadoop-client-runtime` 3.3.4 with 3.3.6 inside the Spark 3.5.9 image. I scanned the two jars with the pinned Trivy (`rootfs`, HIGH/CRITICAL, `--ignore-unfixed`, today's database): 3.3.4 has 27 distinct advisory IDs, 3.3.6 has 25. Only two are cleared (CVE-2022-42003 and CVE-2022-42004, jackson-databind 2.12.7 becomes 2.12.7.1), and 3.3.6 still carries the other 25, including the protobuf, avro, json-smart and jline ones. That is a static scan; I did not run Spark with the swapped jar, and Spark 3.5.9 is built and tested against Hadoop 3.3.4. A `hadoop-aws` swap was not evaluated. It is not worth an unsupported combination for two entries.
+Upgrade plan. The real fix is Spark 4.x with Hadoop 3.4.x. It needs Java 17 or newer (the image already uses 17) and changes to S3A configuration and the AWS SDK (v2) and is not done. I checked one shortcut: replacing `hadoop-client-runtime` 3.3.4 with 3.3.6 inside the Spark 3.5.9 image. I scanned the two jars with the pinned Trivy (`rootfs`, HIGH/CRITICAL, `--ignore-unfixed`, today's database): 3.3.4 has 27 distinct advisory IDs, 3.3.6 has 25. Only two are cleared (CVE-2022-42003 and CVE-2022-42004, jackson-databind 2.12.7 becomes 2.12.7.1), and 3.3.6 still carries the other 25, including the protobuf, avro, json-smart and jline ones. That is a static scan; I did not run Spark with the swapped jar, and Spark 3.5.9 is built and tested against Hadoop 3.3.4. A `hadoop-aws` swap was not evaluated. It is not worth an unsupported combination for two entries. Reconciling the counts: the 26 entries in the Hadoop group cover both `hadoop-client-runtime` and `parquet-jackson` (whose 7 advisories are jackson IDs that also occur in the Hadoop jar, so they add no new IDs); the 27 and 25 above are Trivy's IDs for `hadoop-client-runtime` alone, which also include `CVE-2026-102554` (guava), counted in the Spark group here.
 
 ## Triage
 
@@ -98,16 +98,19 @@ cosign verify-attestation --type cyclonedx "$IMAGE" \
   --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER"
 ```
 
-The identity is an exact match (not a regexp) and names the workflow file and `main`. The CycloneDX SBOM is also uploaded as a workflow artifact (`sbom-pipeline`, `sbom-dashboard`). **These commands have not been run against a published image.** The same two commands run as the last steps of the `images` job, so the first push to `main` is the first test of the whole path.
+Use the repository's `<owner>/<repo>` with the same casing as GitHub for the identity (it is matched exactly) and lowercase for the image path (GHCR requires it). The identity is an exact match (not a regexp) and names the workflow file and `main`. The CycloneDX SBOM is also uploaded as a workflow artifact (`sbom-pipeline`, `sbom-dashboard`). **These commands have not been run against a published image.** The same two commands run as the last steps of the `images` job, so the first push to `main` is the first test of the whole path.
 
 ## Known limitations
 
 - No DAST, no runtime monitoring or detection, and no policy engine (OPA or Kyverno) in v1.
-- Image builds are not reproducible: the Dockerfiles run `apt-get upgrade` to take Debian security fixes newer than the pinned base digest (the Trivy gate requires them). Trade-off: fresh OS patches over reproducibility. Digests pin only the base image.
+- Image builds are not reproducible: the Dockerfiles run `apt-get upgrade` to take Debian security fixes newer than the pinned base digest (the Trivy gate requires them). Trade-off: fresh OS patches over reproducibility. Digests pin only the base image. The JRE is also pinned to an exact Debian package version (`JRE_VERSION` in `docker/pipeline/Dockerfile`), which Debian removes when it supersedes it: the pipeline image build then fails until the pin is bumped.
 - Trivy's vulnerability database is downloaded at run time, so the same commit can pass today and fail next week. That is intended (the weekly schedule), but it means a green run is not a permanent statement.
 - `.trivyignore` IDs apply globally (see above).
 - Dependabot cannot rewrite the tool-image pins inside `ci.yml` (it does not read workflow `env`) nor `scripts/tfcheck.sh` and the `Makefile`. The pins are mirrored in `.github/tools/Dockerfile`, which Dependabot does read, and `test_tool_pins_agree_everywhere` fails when they differ. So a Dependabot bump of `.github/tools/Dockerfile` makes the `tests` job fail until the same PR also updates the refs in `ci.yml`, `scripts/tfcheck.sh` and the actionlint line in the `Makefile`. Not covered by Dependabot at all: the jars in `docker/pipeline/jars.txt`, the Airflow constraints file and the Cosign release installed by the installer action.
-- SeaweedFS filer and master are unauthenticated on the compose network; only the S3 port is published, on loopback. S3 itself uses one key pair from `.env`.
+- SeaweedFS filer (8888), master (9333) and volume server answer without credentials to any container on the compose network. Checked on 2026-11-18 by starting the `minio` service and requesting them from a second container: the filer returned its HTML page, the master returned cluster and topology JSON, while the S3 port (8333) returned 403 `AccessDenied` to an anonymous request. I did not test writes through the filer. The filer is the file layer under the S3 gateway, so it probably exposes the same data without the S3 key (not tested). None of these ports is published on the host (the host could not connect to 8888 or 9333); only 8333 is, on `127.0.0.1`.
+- Default credentials: `.env.example` ships fixed public dev values (`devs3user` / `devs3-password` and a fixed Postgres password). The Makefile `.env` rule (and the PowerShell snippet in the README) replaces the S3 key pair and the Postgres password with random per-clone values, together with the four Airflow secrets, so a `.env` made this way has none of the fixed values. A `.env` copied by hand from `.env.example`, or one created before this change, keeps them; change them before exposing any port beyond loopback.
+- The dashboard has no authentication; it is published on loopback only. Airflow uses the single admin user and password from `.env`.
+- CI: the Trivy image scan and Syft mount `/var/run/docker.sock` into their containers, which is root-equivalent on the runner for the length of that step (the runner is discarded afterwards). The `images` job holds `packages: write` and `id-token: write` on pull request runs too; the steps that use them are guarded to push on `main`, and GitHub documents that pull requests from forks get a read-only token (not observed here), but the permission is declared for the whole job.
 - The Terraform plan role is a best-effort read-only starting point, not verified least privilege; it can read the state object. Branch protection on `main` is an assumption of the write role's trust. See [terraform/README.md](terraform/README.md).
 - Terraform has never been applied (Phase 2, no AWS account yet). The pipeline has not been run against real S3.
-- Cosign signing, the GHCR push and the verify steps are unproven until the first push.
+- Unproven until the first run on GitHub: Cosign signing, the GHCR push and the verify steps; Dependabot reading `dependabot.yml` and `.github/tools/Dockerfile`; every CI behaviour described above.

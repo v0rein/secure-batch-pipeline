@@ -17,7 +17,7 @@ The security CI gates and the vulnerability policy are in [SECURITY.md](SECURITY
 make demo
 ```
 
-`make demo` creates `.env` (copy of `.env.example` plus random per-clone secrets; an existing `.env` is kept, see the [stale `.env` warning](#stale-env)), resets all volumes, builds the images, starts the stack, and unpauses the DAG. The DAG run for the demo date then takes about two minutes.
+`make demo` creates `.env` (`.env.example` without its three fixed dev credentials, plus random per-clone S3, Postgres and Airflow secrets; an existing `.env` is kept, see the [stale `.env` warning](#stale-env)), resets all volumes, builds the images, starts the stack, and unpauses the DAG. The DAG run for the demo date then takes about two minutes by the earlier measurements below; on a fresh clone with cached images the whole path (stack up, unpause, DAG success) took 3 min 19 s for the DAG run plus about 1 min for the stack.
 
 | What | URL |
 |---|---|
@@ -38,7 +38,10 @@ function New-Secret { $b = New-Object byte[] 32; [Security.Cryptography.RandomNu
 if (-not (Test-Path .env)) {
   $fernet = (New-Secret).Replace('+','-').Replace('/','_')   # urlsafe base64, 32 bytes
   $admin  = (New-Secret).Replace('=','').Replace('+','').Replace('/','')
-  (Get-Content .env.example) + "AIRFLOW_FERNET_KEY=$fernet", "AIRFLOW_API_SECRET=$(New-Secret)",
+  $plain  = { (New-Secret).Replace('=','').Replace('+','').Replace('/','') }
+  (Get-Content .env.example | Where-Object { $_ -notmatch '^(S3_ACCESS_KEY|S3_SECRET_KEY|POSTGRES_PASSWORD)=' }) +
+    "S3_ACCESS_KEY=s3$((& $plain).ToLower().Substring(0,20))", "S3_SECRET_KEY=$(& $plain)", "POSTGRES_PASSWORD=$(& $plain)",
+    "AIRFLOW_FERNET_KEY=$fernet", "AIRFLOW_API_SECRET=$(New-Secret)",
     "AIRFLOW_JWT_SECRET=$(New-Secret)", "AIRFLOW_ADMIN_PASSWORD=$admin" | Set-Content -Encoding ascii .env
 }
 docker compose down -v
@@ -225,7 +228,7 @@ After the 7 days I cleared only `dbt_build` of 2026-01-17 (day 3) and let the DA
 
 20 page loads with the 7-day warehouse all rendered the 3 charts. The marts hold 7 days (2026-01-15 to 2026-01-21), 112 rows in `events_by_type_day`, 100 top repos and 24 hours. The dashboard container peaked at 148 MiB (`docker stats`) and was never OOM-killed under its 384m cap.
 
-<a id="stale-env"></a>Existing `.env` files (stale `.env` warning): the `.env` rule only creates the file when it is missing. A `.env` made before the memory caps (with `SPARK_DRIVER_MEMORY=4g`, the same size as the scheduler cap) would likely get `spark_clean` OOM-killed (heap as large as the container cap; I did not run that combination). If you have an older clone, delete `.env` and run `make demo` or `make full` again, or set `SPARK_DRIVER_MEMORY=2g`.
+<a id="stale-env"></a>Existing `.env` files (stale `.env` warning): the `.env` rule only creates the file when it is missing. A `.env` made before the memory caps (with `SPARK_DRIVER_MEMORY=4g`, the same size as the scheduler cap) would likely get `spark_clean` OOM-killed (heap as large as the container cap; I did not run that combination). If you have an older clone, delete `.env` and run `make demo` or `make full` again, or set `SPARK_DRIVER_MEMORY=2g`. An older `.env` also still has the fixed public dev S3 and Postgres credentials from `.env.example`; deleting it gets random ones.
 
 ## Pending AWS (Phase 2)
 
@@ -243,7 +246,7 @@ Needs an AWS account that does not exist yet:
 | Streaming | A latency need of minutes instead of an hourly or daily batch. | A different ingestion path (Kafka or Kinesis plus Spark Structured Streaming); the contract and marts would stay. |
 | Lakehouse table formats (Iceberg, Delta) | Updates, deletes or time travel on the curated layer. | `spark/clean.py` writes plain partitioned Parquet today; the dbt source would read the table format. |
 | Change data capture | A mutable source system instead of immutable event files. | A new ingest; the SCD2 dimension is built from snapshots of event data, not from a change log. |
-| Policy engine (OPA, Kyverno) | Deploying to a cluster, where admission policy is needed. | Not in v1; compose hardening is enforced by unit tests instead. |
+| Policy engine (OPA, Kyverno) | Deploying to a cluster, where admission policy is needed. | Not in v1; compose hardening is checked by `tests/unit/test_compose_hardening.py` instead. |
 | Spark on a cluster | One day no longer fits one machine. | S3A and master config in `spark/clean.py` and the container setup; tested only in local mode. |
 | DAST, runtime monitoring, EPSS or reachability automation | A deployed service exists. | See [SECURITY.md](SECURITY.md) (known limitations, triage). |
 
@@ -253,11 +256,11 @@ Each gate is meant to be shown failing on a deliberately broken commit, so a gre
 
 | Gate | Planted fault | Expected red job | Link |
 |---|---|---|---|
-| Secret detection | A fake credential committed in a file | `gitleaks` | pending first CI run (Task 10) |
-| Vulnerable dependency | A `requirements*.txt` pin with a known fixable HIGH/CRITICAL advisory | `trivy-fs` | pending first CI run (Task 10) |
-| Misconfigured Terraform | A public-read S3 bucket setting in `terraform/` | `terraform` (Checkov) | pending first CI run (Task 10) |
-| SAST finding | Code with a Semgrep finding (for example `subprocess` with `shell=True` on input) | `semgrep` | pending first CI run (Task 10) |
-| Expired exception | A `.trivyignore` entry with a past `expires=` date | `trivyignore` | pending first CI run (Task 10) |
+| Secret detection | A fake credential committed in a file | `gitleaks` | pending first CI run |
+| Vulnerable dependency | A `requirements*.txt` pin with a known fixable HIGH/CRITICAL advisory | `trivy-fs` | pending first CI run |
+| Misconfigured Terraform | A public-read S3 bucket setting in `terraform/` | `terraform` (Checkov) | pending first CI run |
+| SAST finding | Code with a Semgrep finding (for example `subprocess` with `shell=True` on input) | `semgrep` | pending first CI run |
+| Expired exception | A `.trivyignore` entry with a past `expires=` date | `trivyignore` | pending first CI run |
 
 In every case `ci-ok` is expected to be red too.
 
@@ -266,7 +269,7 @@ In every case `ci-ok` is expected to be red too.
 Details and limits: [SECURITY.md](SECURITY.md). What `ci.yml` is configured to enforce (not yet run on GitHub):
 
 - Every job is a failing gate; `ci-ok` aggregates them and is the one status check to require on `main`. Nothing is published unless all other jobs pass.
-- Secrets in full git history (gitleaks), SAST (Semgrep), dependency and image vulnerabilities at HIGH/CRITICAL (Trivy), IaC and workflow misconfiguration (Trivy, Checkov), with exceptions only in `.trivyignore`: reasoned, at most 90 days, expiry checked by CI.
+- Secrets in full git history (gitleaks), SAST (Semgrep), fixable HIGH/CRITICAL dependency and image vulnerabilities (Trivy), IaC and workflow misconfiguration (Trivy, Checkov), with exceptions only in `.trivyignore`: reasoned, at most 90 days, expiry checked by CI.
 - Actions pinned by commit SHA, tool containers pinned by digest, empty default token permissions, publishing and signing only on push to `main`.
 - Images get a CycloneDX SBOM and, on `main`, a keyless Cosign signature and SBOM attestation, verified in the same job. Unproven until the first push.
-- Containers run read-only with capabilities dropped, memory limits and loopback-only ports.
+- Containers run read-only with capabilities dropped, memory limits and loopback-only ports, checked for every service by `tests/unit/test_compose_hardening.py`.
