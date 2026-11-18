@@ -1,9 +1,8 @@
 # secure-batch-pipeline
 
-A batch data pipeline that runs on one laptop with one command: GH Archive hourly event files go through Airflow, Spark and dbt (DuckDB) into a star schema with an SCD2 dimension, and a Streamlit dashboard reads the marts. Everything runs in hardened containers (read-only root FS, capabilities dropped with two documented exceptions (SeaweedFS and Postgres need a few to start), memory-capped, ports bound to 127.0.0.1). Phase 1 is fully local; the AWS side (Terraform, OIDC) is written later and not applied. See [Pending AWS](#pending-aws-phase-2).
+A batch data pipeline that runs on one laptop with one command: GH Archive hourly event files go through Airflow, Spark and dbt (DuckDB) into a star schema with an SCD2 dimension, and a Streamlit dashboard reads the marts. Everything runs in hardened containers (read-only root FS, all capabilities dropped, memory-capped, ports bound to 127.0.0.1). One documented exception: SeaweedFS adds back `CHOWN`, `SETUID` and `SETGID` because its entrypoint starts as root and drops to an unprivileged user; Postgres runs as uid 70 with no added capabilities. Phase 1 is fully local; the AWS side (Terraform, OIDC) is written and statically checked but not applied. See [Pending AWS](#pending-aws-phase-2).
 
-Security CI gates and the vulnerability policy: see `SECURITY.md` (written in a later task).
-CI is `.github/workflows/ci.yml`; branch protection should require only its aggregate check `ci-ok` (full gate table and proof in a later task).
+The security CI gates and the vulnerability policy are in [SECURITY.md](SECURITY.md); the workflow is `.github/workflows/ci.yml`. **Status: the workflow has not run on GitHub yet** (the repository is not published); its parts were run locally with the same pinned containers. See [Security gates: proof](#security-gates-proof) and [Security and supply chain](#security-and-supply-chain).
 
 ## Prerequisites
 
@@ -18,7 +17,7 @@ CI is `.github/workflows/ci.yml`; branch protection should require only its aggr
 make demo
 ```
 
-`make demo` creates `.env` (copy of `.env.example` plus random per-clone secrets), resets all volumes, builds the images, starts the stack, and unpauses the DAG. The DAG run for the demo date then takes about two minutes.
+`make demo` creates `.env` (copy of `.env.example` plus random per-clone secrets; an existing `.env` is kept, see the [stale `.env` warning](#stale-env)), resets all volumes, builds the images, starts the stack, and unpauses the DAG. The DAG run for the demo date then takes about two minutes.
 
 | What | URL |
 |---|---|
@@ -135,7 +134,12 @@ Re-running the same date (`airflow tasks clear gharchive_daily -s 2026-01-15 -e 
 
 ## Architecture
 
-See [docs/architecture.md](docs/architecture.md).
+Data flow and delivery diagrams (Mermaid): [docs/architecture.md](docs/architecture.md).
+
+```
+GH Archive .json.gz --ingest--> raw --spark_clean--> curated parquet (+ quarantine) --dbt_build--> DuckDB star schema --> Streamlit
+                (Airflow DAG gharchive_daily, S3 emulator = SeaweedFS)
+```
 
 ## Tech choices
 
@@ -146,6 +150,12 @@ See [docs/architecture.md](docs/architecture.md).
 | dbt with dbt-duckdb | Star schema, tests, and snapshots with no server to run. | Single-writer file; the dashboard mounts it read-only. Swapping adapters (Snowflake, Postgres) means changing the `external_location` Parquet source in `dbt/models/schema.yml`. Skipped: a real warehouse; add one when more than one writer or user is needed. |
 | Spark in local mode | No cluster to run. | One JVM; tested in local mode only, and moving to a cluster would need S3A and config changes. Memory settings (`SPARK_DRIVER_MEMORY`, `SPARK_CORES`, `SCHEDULER_MEM_LIMIT`) matter on small machines. Add a cluster when one day no longer fits one machine. |
 | Streamlit on DuckDB | Few lines to chart three marts. | Not a BI tool; no auth (loopback only). Skipped: a BI server with users and permissions; add one when more than one person needs the dashboard. |
+| gitleaks | Scans every commit, so a secret removed in a later commit still fails. | Pattern based: it misses secrets it has no rule for. |
+| Semgrep (registry rulesets) | SAST for Python, Dockerfiles, workflows and Terraform in one tool. | Rulesets are fetched from the registry at run time, so results can change without a commit. |
+| Trivy (fs, config, image) | One tool for dependencies, misconfiguration and images, with an ignore file. | Database fetched at run time; a green run is not permanent (hence the weekly schedule). No docker-compose scanner. |
+| Checkov | Terraform, Dockerfile and GitHub Actions checks. | Overlaps Trivy config; some Terraform checks needed inline skips with reasons (12 skipped). |
+| Syft and Cosign (keyless) | CycloneDX SBOM, signature and SBOM attestation tied to the workflow identity; no long-lived key. | Unproven until the first push; the signature only says which workflow built the image, not that it is safe. |
+| Terraform | S3, KMS and OIDC roles as code, checked offline. | Never applied; the plan role is best-effort. |
 
 ## Data contract
 
@@ -176,6 +186,8 @@ Command: `make full` (run as its recipe commands: `down -v`, `MODE=full docker c
 | 01-21 Wed | 898 | 3,431,256 | 3,431,164 | 92 | 73 s | 263 s | 23 s (after the fix below) |
 | Total | 6,235 | 24,627,276 | 24,626,581 | 570 | | | |
 
+The per-day sizes add up to 6,233 MB because each is rounded; 6,235 MB (6.24 GB) is the total of the unrounded sizes. The day-15 `spark_clean` time is 282 s in the DAG run here and 255 s in the by-hand run of the same day in the section above: same code and data, different run, so expect a spread of about 10%.
+
 Per day: 3.4 to 3.6 million events, so `MODE=full` is the mode that reaches "millions of rows per run" (about 24.6 million in total); `make demo` loads 0.87 million. Rejected rows are 0.0023% of the total; no day came near the 1% limit. Days 15 and 20 also dropped 2 and 123 duplicate event ids. dbt passed 41 of 41 nodes on every day.
 
 Wall time: the DAG was unpaused at 04:50:21 UTC. Days 1 to 6 finished at 05:30:35 (40 min 14 s, about 6.7 min a day). Day 7 ran through spark_clean by 05:36:12 and then its `dbt_build` was killed twice (see below); after the fix the rerun of that one task finished at 05:44:42. So the whole run took 54 min 21 s from unpause, including the failure and my diagnosis. Without the failure it would have been about 46 min (estimate: day 7's dbt takes 23 s). Image builds are not included. The `ingest` step is network-bound and varied from 71 to 132 s.
@@ -188,7 +200,7 @@ On day 7 `dbt_build` was killed with exit code -9 on both tries, at the same mod
 
 ### Memory
 
-`docker stats` every 10 s over the 60-minute window (299 samples; includes the OOM episode), peak MiB: scheduler 3,956 of its 4,096 cap (Spark phases reached about 3.8 GiB); SeaweedFS 1,482 of 1,536; dag-processor 342 of 512; webserver 291 of 512; dashboard 188 of 384 (148 MiB over 20 page loads on the 7-day warehouse); Postgres 64 of 192. All containers together peaked at 5,939 MiB of the 7.6 GiB VM. No container was OOM-killed except the failed dbt process inside the scheduler on day 7. Two caveats: SeaweedFS and the dashboard report cgroup usage that includes reclaimable file cache (SeaweedFS `memory.peak` 1.54 GiB with it reached its memory limit 79,207 times and was reclaimed, never killed; the dashboard's cache is file pages of the 973 MB warehouse, which I did not confirm further), so their headroom is thinner than the `docker stats` figures suggest; and the scheduler has about 3% headroom at its Spark peak. A bigger VM and higher `SCHEDULER_MEM_LIMIT` is the safe way to go further.
+`docker stats` every 10 s over the 60-minute window (299 samples; includes the OOM episode), peak MiB: scheduler 3,956 of its 4,096 cap (Spark phases reached about 3.8 GiB); SeaweedFS 1,482 of 1,536; dag-processor 342 of 512; webserver 291 of 512; dashboard 188 of 384 (148 MiB over 20 page loads on the 7-day warehouse); Postgres 64 of 192. All containers together peaked at 5,939 MiB of the 7.6 GiB VM. No container was OOM-killed except the failed dbt process inside the scheduler on day 7. Two caveats: SeaweedFS and the dashboard report cgroup usage that includes reclaimable file cache (SeaweedFS `memory.peak` 1.54 GiB with it reached its memory limit 79,207 times and was reclaimed, never killed; the dashboard's cache is file pages of the 973 MB warehouse, which I did not confirm further), so their headroom is thinner than the `docker stats` figures suggest; and the scheduler headroom is thin. Precisely: the 3,956 MiB peak (of 4,096, 140 MiB or about 3% free) happened in the window that includes the day-7 `dbt_build` OOM episode, so it is not a Spark number; the Spark phases alone reached about 3.8 GiB (about 5% free). The memory of the post-fix rerun of that dbt task (DuckDB capped at 2 GB) was not captured, so the peak after the fix is unmeasured. A bigger VM and a higher `SCHEDULER_MEM_LIMIT` is the safe way to go further.
 
 ### SCD2 result
 
@@ -202,12 +214,48 @@ After the 7 days I cleared only `dbt_build` of 2026-01-17 (day 3) and let the DA
 
 20 page loads with the 7-day warehouse all rendered the 3 charts. The marts hold 7 days (2026-01-15 to 2026-01-21), 112 rows in `events_by_type_day`, 100 top repos and 24 hours. The dashboard container peaked at 148 MiB (`docker stats`) and was never OOM-killed under its 384m cap.
 
-Existing `.env` files: the `.env` rule only creates the file when it is missing. A `.env` made before the memory caps (with `SPARK_DRIVER_MEMORY=4g`, the same size as the scheduler cap) would likely get `spark_clean` OOM-killed (heap as large as the container cap; I did not run that combination). If you have an older clone, delete `.env` and run `make demo` or `make full` again, or set `SPARK_DRIVER_MEMORY=2g`.
+<a id="stale-env"></a>Existing `.env` files (stale `.env` warning): the `.env` rule only creates the file when it is missing. A `.env` made before the memory caps (with `SPARK_DRIVER_MEMORY=4g`, the same size as the scheduler cap) would likely get `spark_clean` OOM-killed (heap as large as the container cap; I did not run that combination). If you have an older clone, delete `.env` and run `make demo` or `make full` again, or set `SPARK_DRIVER_MEMORY=2g`.
 
 ## Pending AWS (Phase 2)
 
 Needs an AWS account that does not exist yet:
 
-- One-time bootstrap `terraform apply` (state bucket, GitHub OIDC provider, IAM role).
-- CI `terraform plan` through OIDC. (Terraform and the CI workflows are not in the repo yet.)
-- Manual smoke test of the pipeline against real S3 (only the endpoint and credentials change).
+- One-time bootstrap `terraform apply`: the state bucket by hand, then the three buckets, the KMS key, the GitHub OIDC provider and the two roles (outputs `pipeline_role_arn`, `plan_role_arn`). Steps in [terraform/README.md](terraform/README.md). Never applied.
+- CI `terraform plan` through OIDC with the read-only plan role. The role policy is a best-effort starting point and cannot use the S3 lock file (the plan needs `-lock=false` or a narrow grant). There is no plan job in `ci.yml` yet.
+- Manual smoke test of the pipeline against real S3 (only the endpoint and credentials change). Not done: real S3 behaviour was never exercised.
+
+## What is skipped, and when to add it
+
+| Skipped | Add it when | Where it would change |
+|---|---|---|
+| Snowflake or Databricks as the warehouse | More than one writer or user, or data beyond one machine. | Swap the dbt adapter (`dbt-snowflake`, `dbt-databricks`) in `requirements-dbt.txt` and `dbt/profiles.yml`, and replace the DuckDB `external_location` Parquet source in `dbt/models/schema.yml` with a stage or external table. The models, tests and snapshot are SQL but were only run on DuckDB. |
+| Streaming | A latency need of minutes instead of an hourly or daily batch. | A different ingestion path (Kafka or Kinesis plus Spark Structured Streaming); the contract and marts would stay. |
+| Lakehouse table formats (Iceberg, Delta) | Updates, deletes or time travel on the curated layer. | `spark/clean.py` writes plain partitioned Parquet today; the dbt source would read the table format. |
+| Change data capture | A mutable source system instead of immutable event files. | A new ingest; the SCD2 dimension is built from snapshots of event data, not from a change log. |
+| Policy engine (OPA, Kyverno) | Deploying to a cluster, where admission policy is needed. | Not in v1; compose hardening is enforced by unit tests instead. |
+| Spark on a cluster | One day no longer fits one machine. | S3A and master config in `spark/clean.py` and the container setup; tested only in local mode. |
+| DAST, runtime monitoring, EPSS or reachability automation | A deployed service exists. | See [SECURITY.md](SECURITY.md) (known limitations, triage). |
+
+## Security gates: proof
+
+Each gate is meant to be shown failing on a deliberately broken commit, so a green check is not the only evidence. **Pending:** the repository has not been published and the workflow has never run, so every link below is a placeholder. The proofs are produced on throwaway branches named `gate-proof/*` that are never merged; each plants one fault and the failing run is linked here.
+
+| Gate | Planted fault | Expected red job | Link |
+|---|---|---|---|
+| Secret detection | A fake credential committed in a file | `gitleaks` | pending first CI run (Task 10) |
+| Vulnerable dependency | A `requirements*.txt` pin with a known fixable HIGH/CRITICAL advisory | `trivy-fs` | pending first CI run (Task 10) |
+| Misconfigured Terraform | A public-read S3 bucket setting in `terraform/` | `terraform` (Checkov) | pending first CI run (Task 10) |
+| SAST finding | Code with a Semgrep finding (for example `subprocess` with `shell=True` on input) | `semgrep` | pending first CI run (Task 10) |
+| Expired exception | A `.trivyignore` entry with a past `expires=` date | `trivyignore` | pending first CI run (Task 10) |
+
+In every case `ci-ok` is expected to be red too.
+
+## Security and supply chain
+
+Details and limits: [SECURITY.md](SECURITY.md). What `ci.yml` is configured to enforce (not yet run on GitHub):
+
+- Every job is a failing gate; `ci-ok` aggregates them and is the one status check to require on `main`. Nothing is published unless all other jobs pass.
+- Secrets in full git history (gitleaks), SAST (Semgrep), dependency and image vulnerabilities at HIGH/CRITICAL (Trivy), IaC and workflow misconfiguration (Trivy, Checkov), with exceptions only in `.trivyignore`: reasoned, at most 90 days, expiry checked by CI.
+- Actions pinned by commit SHA, tool containers pinned by digest, empty default token permissions, publishing and signing only on push to `main`.
+- Images get a CycloneDX SBOM and, on `main`, a keyless Cosign signature and SBOM attestation, verified in the same job. Unproven until the first push.
+- Containers run read-only with capabilities dropped, memory limits and loopback-only ports.

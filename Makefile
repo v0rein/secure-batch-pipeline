@@ -18,7 +18,7 @@ DEMO_DATE ?= $(shell sed -n 's/^DEMO_DATE=//p' .env.example)
 test: .env test-dashboard
 	docker compose run --rm --no-deps --build pipeline pytest tests/ -q -rs
 
-# Builds the dashboard image's test stage (pytest runs during the build and fails it on any skip/failure). CI (Task 9) must build this stage too.
+# Builds the dashboard image's test stage (pytest runs during the build and fails it on any skip/failure). CI (`tests` job, via `make test`) builds this stage too.
 test-dashboard:
 	docker build --target test -f docker/dashboard/Dockerfile .
 
@@ -34,7 +34,7 @@ demo: .env down
 full: .env down
 	MODE=full docker compose up -d --build --wait
 	$(UNPAUSE)
-	@echo "7 daily runs (24 hourly files each) execute serially from $(DEMO_DATE); measured 54 min incl. one failed dbt task, 24.6M rows (README, Full run)."
+	@echo "7 daily runs (24 hourly files each) execute serially from $(DEMO_DATE); timings and row counts: README, Full run."
 	@echo "Watch: http://127.0.0.1:8080"
 
 down:

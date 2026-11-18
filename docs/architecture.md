@@ -23,19 +23,22 @@ The DAG `gharchive_daily` runs one logical date at a time (`max_active_runs=1`, 
 
 ## Delivery and security (CI)
 
-The CI workflows are not in the repo yet (Task 9), and neither is Terraform. The diagram below shows the planned design, not something that runs today. The local pipeline above does not depend on it. Terraform and the OIDC role are Phase 2 and need an AWS account that does not exist yet.
+`.github/workflows/ci.yml` is written and its parts were run locally, but it has never run on GitHub (the repository is not published yet). The diagram shows what it is configured to do; gate details are in [SECURITY.md](../SECURITY.md). Terraform is written and statically checked only; the OIDC roles and the AWS side are Phase 2 and need an AWS account that does not exist yet. The local pipeline above does not depend on any of this.
 
 ```mermaid
 flowchart LR
-  PR[push / PR] --> G[Gitleaks<br/>secrets]
-  PR --> SG[Semgrep<br/>SAST]
-  PR --> TF[Trivy fs<br/>deps]
-  PR --> CK[Checkov<br/>IaC, Dockerfiles]
-  PR --> B[build images]
-  B --> TI[Trivy image]
-  B --> SB[Syft SBOM]
-  TI --> CS[Cosign keyless sign]
-  SB --> CS
-  CS --> GHCR[(GHCR)]
+  PR[push to main / PR / weekly schedule] --> G[gitleaks<br/>full history]
+  PR --> SG[semgrep<br/>SAST]
+  PR --> TF[trivy fs<br/>requirements*.txt]
+  PR --> TC[trivy config<br/>Dockerfiles, Terraform]
+  PR --> CK[checkov<br/>Dockerfiles, workflows]
+  PR --> TFC[terraform<br/>fmt, validate, checkov]
+  PR --> AL[actionlint]
+  PR --> T[unit tests<br/>in the docker images]
+  PR --> TI0[trivyignore<br/>expiry]
+  PR --> UP[trivy image<br/>SeaweedFS, Postgres]
+  G & SG & TF & TC & CK & TFC & AL & T & TI0 & UP --> IM["images (pipeline, dashboard)<br/>build, trivy image, Syft SBOM"]
+  IM -->|"push to main only"| SIGN["GHCR push, Cosign keyless sign,<br/>SBOM attest, verify"]
+  G & SG & TF & TC & CK & TFC & AL & T & TI0 & UP & IM --> OK[ci-ok<br/>the one required check]
   TFP["Terraform + GitHub OIDC<br/>Phase 2, not applied"] -.-> AWS[(AWS S3, IAM)]
 ```
