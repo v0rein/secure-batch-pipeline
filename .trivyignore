@@ -38,18 +38,18 @@ CVE-2024-47554  # commons-io 2.8.0 XmlStreamReader DoS on untrusted XML, Hadoop 
 CVE-2024-47561  # avro 1.7.7 schema parsing code execution needs an attacker supplied Avro schema, the pipeline never reads Avro; expires=2027-02-16
 CVE-2024-7254  # protobuf-java stack overflow on deeply nested unknown fields, needs untrusted protobuf input which only Hadoop RPC would supply; expires=2027-02-16
 CVE-2025-48734  # commons-beanutils 1.9.4 class property access via declaredClass, needs attacker controlled property paths and none exist here; expires=2027-02-16
-CVE-2025-52999  # jackson-core 2.12.7 StackOverflowError on deep nesting, reachable only through the shaded Hadoop and parquet copies which do not parse event data; expires=2027-02-16
+CVE-2025-52999  # jackson-core 2.12.7 StackOverflowError needs a deeply nested JSON document parsed by this copy (the 2.15 depth limit is the fix), the shaded Hadoop and parquet copies parse Hadoop config and parquet footer metadata, and event JSON goes to Spark own jackson 2.18.12 via from_json (not verified inside the jars); expires=2027-02-16
 CVE-2026-2332  # jetty-http 9.4.43 request smuggling in chunked extension parsing, needs a Jetty server and none listens (spark.ui.enabled is false); expires=2027-02-16
 CVE-2026-54512  # jackson-databind polymorphic type validator bypass needs default typing or JsonTypeInfo on untrusted JSON, the shaded copies do not do this with event data; expires=2027-02-16
 CVE-2026-54513  # jackson-databind security bypass needs polymorphic deserialization of untrusted input, same shaded copies; expires=2027-02-16
 CVE-2026-56740  # jline telnet server DoS, needs the telnet server to be started and Hadoop does not start it here; expires=2027-02-16
 CVE-2026-56741  # jline telnet server DoS, needs the telnet server to be started and Hadoop does not start it here; expires=2027-02-16
 CVE-2026-57915  # Kerby KDC pre-authentication bypass, needs a Kerby KDC server which is never started and no Kerberos is configured; expires=2027-02-16
-CVE-2026-68494  # jackson-core DoS on crafted input, shaded Hadoop and parquet copies only (Spark own jackson-core is 2.18.12); expires=2027-02-16
+CVE-2026-68494  # jackson-core 2.12.7 DoS needs the non-blocking (async) JSON parser fed in many small chunks without a terminator, I know of no use of the async parser in Hadoop or parquet and did not check the shaded classes for it; expires=2027-02-16
 CVE-2026-77422  # jline built-in grep command regex DoS, needs an interactive jline shell and a batch container has none; expires=2027-02-16
-CVE-2026-89425  # jackson-core unbounded StringBuilder growth, shaded Hadoop and parquet copies only (Spark own jackson-core is 2.18.12); expires=2027-02-16
-CVE-2026-91776  # jackson-databind unbounded cache growth, shaded Hadoop and parquet copies only (Spark own jackson-databind is 2.18.12); expires=2027-02-16
-CVE-2026-91777  # jackson-databind DoS, shaded Hadoop and parquet copies only (Spark own jackson-databind is 2.18.12); expires=2027-02-16
+CVE-2026-89425  # jackson-core 2.12.7 unbounded error-message growth needs a parser created from a DataInput source fed a huge malformed token, the file and stream parsers are unaffected, whether the shaded copies ever use DataInput parsing was not checked; expires=2027-02-16
+CVE-2026-91776  # jackson-databind 2.12.7 unbounded cache growth needs name-based polymorphism with a defaultImpl, attacker-chosen type ids and a long-lived ObjectMapper, no event data reaches these shaded mappers (not verified inside the jars); expires=2027-02-16
+CVE-2026-91777  # jackson-databind 2.12.7 quadratic CPU needs @JsonIdentityInfo object ids in a collection or map deserialized from a crafted document, no event data reaches these shaded mappers (not verified inside the jars); expires=2027-02-16
 
 # Spark 3.5.9 own jars (the fix is Spark 4.x)
 CVE-2025-67721  # aircompressor 0.27 can leak bytes from a reused output buffer while decompressing, parquet snappy uses xerial snappy-java and not aircompressor, aircompressor serves ORC and parquet LZ4_RAW, and the job reads only parquet files its own Spark wrote (default codec snappy), so no aircompressor decompression of foreign data happens; expires=2027-02-16
