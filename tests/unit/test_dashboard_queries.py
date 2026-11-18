@@ -1,9 +1,14 @@
+import os
+
 import pytest
 
-# Dashboard deps live in the dashboard image (docker/dashboard/Dockerfile, target `test`), not in the
-# Airflow pipeline image, so `make test` skips this file with the reason below.
-duckdb = pytest.importorskip("duckdb", reason="duckdb not installed: run in the dashboard image test stage")
-pytest.importorskip("pandas", reason="pandas not installed: run in the dashboard image test stage")
+# The dashboard image (docker/dashboard/Dockerfile, target `test`) sets DASHBOARD_STRICT=1: there a broken
+# import must fail, never skip. Elsewhere (the Airflow pipeline image has no duckdb) the file skips, with a
+# reason shown by `-rs` in `make test`; `make test-dashboard` is what really runs it.
+if os.environ.get("DASHBOARD_STRICT") != "1":
+    pytest.importorskip("duckdb", reason="duckdb not installed: run `make test-dashboard`")
+    pytest.importorskip("pandas", reason="pandas not installed: run `make test-dashboard`")
+import duckdb  # noqa: E402
 
 from dashboard import queries  # noqa: E402
 

@@ -7,22 +7,31 @@ RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin app
 WORKDIR /app
 RUN --mount=type=bind,source=requirements-dashboard.txt,target=/tmp/requirements-dashboard.txt \
     pip install --no-cache-dir -r /tmp/requirements-dashboard.txt
+# STREAMLIT_SERVER_ADDRESS=0.0.0.0 is container-internal; compose publishes the port on 127.0.0.1 only.
 ENV PYTHONPATH=/app \
     PYTHONDONTWRITEBYTECODE=1 \
     HOME=/tmp \
     STREAMLIT_BROWSER_GATHER_USAGE_STATS=false \
     STREAMLIT_SERVER_HEADLESS=true \
+    STREAMLIT_SERVER_FILE_WATCHER_TYPE=none \
+    STREAMLIT_CLIENT_SHOWERRORDETAILS=none \
     STREAMLIT_SERVER_ADDRESS=0.0.0.0 \
     STREAMLIT_SERVER_PORT=8501
 COPY dashboard/ dashboard/
 
-# ---- test: `docker build --target test` runs the dashboard unit tests ----
+# ---- test: `make test-dashboard` = `docker build --target test`. Pytest runs during the build; CI (Task 9) must build this stage. ----
 FROM base AS test
-RUN pip install --no-cache-dir pytest==9.2.0
+ENV DASHBOARD_STRICT=1
+RUN --mount=type=bind,source=requirements-dashboard.txt,target=/tmp/req/requirements-dashboard.txt \
+    --mount=type=bind,source=requirements-dashboard-dev.txt,target=/tmp/req/requirements-dashboard-dev.txt \
+    pip install --no-cache-dir -r /tmp/req/requirements-dashboard-dev.txt
 COPY tests/unit/test_dashboard_queries.py tests/unit/
-RUN pytest tests/unit/test_dashboard_queries.py -q -p no:cacheprovider
+# Imports fail the build on a broken install (streamlit is otherwise never imported at build); any skip fails it too.
+RUN python -c "import duckdb, pandas, streamlit" \
+ && pytest tests/unit/test_dashboard_queries.py -q -rs -p no:cacheprovider --junitxml=/tmp/r.xml \
+ && grep -q 'skipped="0"' /tmp/r.xml
 
-# ---- runtime (final stage = default build target) ----
+# ---- runtime (final stage = default build target); the only healthcheck definition ----
 FROM base AS runtime
 USER 10001
 EXPOSE 8501
