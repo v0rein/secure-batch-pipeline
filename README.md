@@ -50,6 +50,17 @@ if ($LASTEXITCODE -ne 0) { Write-Error 'gharchive_daily was not parsed in time' 
 
 On Linux or macOS, `make .env` runs the same `.env` rule.
 
+## Tests
+
+`make test` runs both commands below. Without make, from the repo root (needs `.env`, see [Without make](#without-make)):
+
+```
+docker build --target test -f docker/dashboard/Dockerfile .
+docker compose run --rm --no-deps --build pipeline pytest tests/ -q -rs
+```
+
+The first builds the dashboard image's `test` stage (pytest runs during the build, any failure or skip fails it). The second runs the unit suite in the pipeline test image, including the guardrail tests for `ci.yml`, the Terraform IAM code, `.trivyignore` and the compose hardening. Offline Terraform checks: `bash scripts/tfcheck.sh`.
+
 ## Measured demo numbers
 
 Conditions: Windows 11, 16 GB RAM, 20 logical CPUs, Docker Desktop VM with 7.6 GiB RAM, `MODE=demo`, `DEMO_DATE=2026-01-15` (a Thursday), hours 0 to 5, `SPARK_CORES=2`, SeaweedFS as S3. Runs A and B used `SPARK_DRIVER_MEMORY=4g` and no container memory limits (the first version of the stack). Run C uses the current defaults (2g heap, memory caps, no Spark cache). Images were already built (see below). Each run started from `docker compose down -v`:
