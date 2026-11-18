@@ -1,10 +1,13 @@
 import importlib.util
-from datetime import datetime, timezone
+import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
-pytest.importorskip("airflow", reason="DAG tests run inside the pipeline image")
+# Skip only on a host without Airflow (set HOST_RUN=1); inside the image a broken import must fail.
+if os.environ.get("HOST_RUN") == "1":
+    pytest.importorskip("airflow", reason="DAG tests run inside the pipeline image")
 from airflow.dag_processing.dagbag import DagBag  # noqa: E402
 
 DAGS = Path(__file__).resolve().parents[2] / "dags"
@@ -29,9 +32,31 @@ def test_task_order(monkeypatch):
 
 def test_backfill_runs_serially_in_order(monkeypatch):
     dag = load(monkeypatch)
+    assert dag.schedule == "@daily"
     assert dag.max_active_runs == 1
     assert dag.catchup is True
     assert all(t.depends_on_past for t in dag.tasks)
+
+def test_hung_task_cannot_block_forever(monkeypatch):
+    dag = load(monkeypatch)
+    assert dag.dagrun_timeout is not None
+    assert all(t.execution_timeout is not None for t in dag.tasks)
+    assert all(t.execution_timeout <= timedelta(hours=1) for t in dag.tasks)
+
+def test_spark_clean_command(monkeypatch):
+    cmd = load(monkeypatch).get_task("spark_clean").bash_command
+    assert "python -m spark.clean" in cmd
+    assert "--dt {{ ds }}" in cmd
+    assert "--in s3a://raw/dt={{ ds }}/" in cmd
+    assert "--out s3a://curated" in cmd
+    assert "--quarantine s3a://quarantine" in cmd
+
+def test_dbt_command(monkeypatch):
+    cmd = load(monkeypatch).get_task("dbt_build").bash_command
+    assert "dbt build" in cmd
+    assert "--project-dir /opt/pipeline/dbt" in cmd
+    assert "--profiles-dir /opt/pipeline/dbt" in cmd
+    assert "--vars '{dt: {{ ds }}}'" in cmd
 
 def test_demo_window_is_one_day(monkeypatch):
     dag = load(monkeypatch, MODE="demo", DEMO_DATE="2026-01-15")
@@ -44,8 +69,7 @@ def test_full_window_is_seven_days(monkeypatch):
 
 def test_unknown_mode_rejected(monkeypatch):
     monkeypatch.setenv("MODE", "bogus")
-    bag = DagBag(dag_folder=str(DAGS))
-    assert bag.import_errors
+    assert DagBag(dag_folder=str(DAGS)).import_errors
 
 def test_hours_per_mode():
     spec = importlib.util.spec_from_file_location("gh_dag", DAGS / "gharchive_daily.py")

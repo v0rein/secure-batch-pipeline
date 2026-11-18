@@ -38,7 +38,10 @@ with DAG(
     catchup=True,
     max_active_runs=1,
     is_paused_upon_creation=True,
-    default_args={"depends_on_past": True, "retries": 1, "retry_delay": timedelta(minutes=1)},
+    # A hung task would block every later day through depends_on_past, so bound both levels.
+    dagrun_timeout=timedelta(hours=2),
+    default_args={"depends_on_past": True, "retries": 1, "retry_delay": timedelta(minutes=1),
+                  "execution_timeout": timedelta(minutes=45)},
     tags=["gharchive"],
 ) as dag:
     ingest_t = PythonOperator(task_id="ingest", python_callable=_ingest)
@@ -48,6 +51,9 @@ with DAG(
         bash_command=(f"python -m spark.clean --dt {{{{ ds }}}} --in s3a://{RAW}/dt={{{{ ds }}}}/ "
                       f"--out s3a://{CURATED} --quarantine s3a://{QUARANTINE}"),
     )
+    # NOTE for Task 5: dbt parses --vars as YAML, so `dt` arrives as a date (2026-01-15), not a
+    # string. Cast in the models/profile (e.g. `cast('{{ var("dt") }}' as date)`), do not compare
+    # it to a varchar. DBT_TARGET_PATH/DBT_LOG_PATH point at tmpfs (read-only root FS).
     dbt_build = BashOperator(
         task_id="dbt_build",
         bash_command=("/opt/dbt-venv/bin/dbt build --project-dir /opt/pipeline/dbt "
