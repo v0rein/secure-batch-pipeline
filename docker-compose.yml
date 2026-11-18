@@ -1,6 +1,8 @@
 # Secrets come only from .env (gitignored; copy .env.example). All published ports bind to loopback.
 # Hardening: cap_drop ALL + no-new-privileges + read_only everywhere; exceptions are noted inline.
 
+# Every service gets read_only/cap_drop ALL/no-new-privileges. Only `minio` (SeaweedFS) and
+# `postgres` add back the few caps their root-start entrypoints need to chown and drop user.
 x-hardened: &hardened
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
@@ -8,13 +10,15 @@ x-hardened: &hardened
 
 x-s3-env: &s3-env
   S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:?set in .env}
-  AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:?set in .env}
-  AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?set in .env}
+  AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:?set in .env}
+  AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?set in .env}
   AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
 
 x-airflow-env: &airflow-env
   <<: *s3-env
   MODE: ${MODE:-demo}
+  SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-4g}
+  SPARK_CORES: ${SPARK_CORES:-2}
   DEMO_DATE: ${DEMO_DATE:-2026-01-15}
   AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
   AIRFLOW__CORE__EXECUTOR: LocalExecutor
@@ -25,6 +29,14 @@ x-airflow-env: &airflow-env
   AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: ${AIRFLOW_ADMIN_USER:?}:admin
   AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/auth/passwords.json
   AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+  # dbt writes target/ and logs/ next to the project by default; the root FS is read-only.
+  DBT_TARGET_PATH: /tmp/dbt-target
+  DBT_LOG_PATH: /tmp/dbt-logs
+
+x-pipeline-build: &pipeline-build
+  context: .
+  dockerfile: docker/pipeline/Dockerfile
+  target: runtime
 
 x-airflow: &airflow
   <<: *hardened
@@ -39,43 +51,57 @@ x-airflow: &airflow
     - airflow-logs:/opt/airflow/logs
     - airflow-auth:/opt/airflow/auth
     - warehouse:/data
-  depends_on: &airflow-deps
+  depends_on:
     postgres: {condition: service_healthy}
     minio-init: {condition: service_completed_successfully}
     airflow-init: {condition: service_completed_successfully}
 
 services:
+  # Service keeps the name `minio` (spec/brief name for "the S3 emulator"); the image is SeaweedFS.
+  # Why not MinIO: see docs/adr/0001-s3-emulator-image.md.
   minio:
-    # MinIO CE images left Docker Hub; pgsty/silo is the maintained drop-in fork (same S3 API/env).
-    image: pgsty/silo:RELEASE.2026-11-12T00-00-00Z@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329
-    command: ["server", "/data", "--console-address", ":9001"]
+    image: chrislusf/seaweedfs:4.54@sha256:4b42c212543a0acd4c0e675215ecdcaf62a186ef98def76c7e12701871222d15
+    command: ["mini", "-dir=/data", "-s3", "-ip.bind=0.0.0.0"]
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set in .env}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set in .env}
+      # Single S3 identity; the same key pair is what the pipeline uses (no separate root user exists).
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:?set in .env}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?set in .env}
     ports:
-      - "127.0.0.1:9000:9000"
-      - "127.0.0.1:9001:9001"
-    volumes: ["minio-data:/data"]
+      - "127.0.0.1:8333:8333"
+    volumes: ["s3-data:/data"]
     tmpfs: ["/tmp"]
-    <<: *hardened
+    # The image entrypoint starts as root, chowns /data, then su-exec's to the `seaweed` user
+    # (uid 1000), so it needs exactly CHOWN/SETUID/SETGID. Everything else is dropped.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8333/healthz"]
       interval: 5s
       timeout: 5s
-      retries: 20
+      retries: 30
+      start_period: 10s
 
+  # One-shot bucket creation with boto3 from the pipeline image (same client the pipeline uses).
   minio-init:
-    image: pgsty/mc:RELEASE.2026-11-12T00-00-00Z@sha256:b532278b7a3747dbab6fe45eebb40a653efa704e6758e24e9d9ec54fc96c1800
-    entrypoint: ["/bin/sh", "-c"]
+    image: secure-batch-pipeline:runtime
+    build: *pipeline-build
+    entrypoint: ["python", "-c"]
     command:
       - |
-        set -e
-        mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
-        for b in raw curated quarantine; do mc mb --ignore-existing "local/$$b"; done
-    environment:
-      MC_CONFIG_DIR: /tmp/mc
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set in .env}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set in .env}
+        import boto3
+        from botocore.exceptions import ClientError
+        from pipeline import storage
+        s3 = storage.client()
+        for b in ("raw", "curated", "quarantine"):
+            try:
+                s3.create_bucket(Bucket=b)
+            except ClientError as e:
+                if e.response["Error"]["Code"] not in ("BucketAlreadyOwnedByYou", "BucketAlreadyExists"):
+                    raise
+        print(sorted(x["Name"] for x in s3.list_buckets()["Buckets"]))
+    environment: *s3-env
     tmpfs: ["/tmp"]
     <<: *hardened
     depends_on:
@@ -103,10 +129,7 @@ services:
 
   airflow-init:
     <<: *airflow
-    build:
-      context: .
-      dockerfile: docker/pipeline/Dockerfile
-      target: runtime
+    build: *pipeline-build
     depends_on:
       postgres: {condition: service_healthy}
       minio-init: {condition: service_completed_successfully}
@@ -120,6 +143,7 @@ services:
         json.dump({os.environ["AIRFLOW_ADMIN_USER"]: os.environ["AIRFLOW_ADMIN_PASSWORD"]},
                   open("/opt/airflow/auth/passwords.json", "w"))
         PY
+        chmod 600 /opt/airflow/auth/passwords.json
     environment:
       <<: *airflow-env
       AIRFLOW_ADMIN_USER: ${AIRFLOW_ADMIN_USER:?set in .env}
@@ -179,7 +203,7 @@ services:
     volumes: ["warehouse:/data"]
 
 volumes:
-  minio-data:
+  s3-data:
   pg-data:
   airflow-logs:
   airflow-auth:
