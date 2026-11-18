@@ -104,7 +104,7 @@ Vulnerability findings policy: a short `SECURITY.md` explaining the gates, how e
 ## Calls made after builder check (author's calls, correct freely)
 
 - **Repo:** project is its own git repo at `D:\Portofolio\secure-batch-pipeline\`, not the `D:\Portofolio` root. Workflows, Dependabot, GHCR names and the Cosign identity are rooted there. This spec moves into that repo's `docs/`.
-- **Images:** two custom images. `pipeline` (Airflow base + JRE + PySpark + dbt-duckdb) and `dashboard` (Streamlit). MinIO and Postgres use upstream images, scanned but not signed. Each custom image is scanned, SBOM'd, signed, verified.
+- **Images:** two custom images. `pipeline` (Airflow base + JRE + PySpark + dbt-duckdb) and `dashboard` (Streamlit). The S3 emulator (SeaweedFS, publisher-signed, digest-pinned; MinIO images are no longer published, see `docs/adr/0001-s3-emulator-image.md`) and Postgres use upstream images, scanned but not signed by us. Each custom image is scanned, SBOM'd, signed, verified.
 - **Base-image CVEs:** gate fails on fixable HIGH/CRITICAL. Unfixable-upstream findings go in `.trivyignore` with a justification and an expiry date; CI fails when an entry expires. Dependabot bumps base tags weekly.
 - **Run size/time:** two modes. `make demo`: 1 day, first 6 hourly files, target under 15 min on a 16 GB laptop, Spark local mode. `make full`: 7 days, all hours, for volume and a real SCD2 history. README states both timings measured, not guessed.
 - **SCD2:** `dim_repo` (repo rename / owner changes visible across days). If 7-day data shows too few changes, builder picks another attribute and notes it.
