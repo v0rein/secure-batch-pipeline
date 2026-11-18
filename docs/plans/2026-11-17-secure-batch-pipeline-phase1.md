@@ -1,6 +1,6 @@
 # Secure Batch Pipeline, Phase 1 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> Implementation plan for Phase 1; executed with task-by-task review. Kept for transparency; the README and ADRs are authoritative where they differ (for example MinIO became SeaweedFS).
 
 **Goal:** Local one-command batch pipeline (GH Archive -> MinIO -> Spark -> dbt/DuckDB -> Streamlit, orchestrated by Airflow) plus a hardened GitHub Actions security CI, with Terraform written and statically checked but never applied.
 
@@ -8,11 +8,11 @@
 
 **Tech Stack:** Python, PySpark (local mode), Airflow, dbt-duckdb, DuckDB, MinIO, Postgres, Streamlit, Docker Compose, Terraform, GitHub Actions, Gitleaks, Semgrep, Trivy, Checkov, Syft, Cosign.
 
-**Spec:** `docs/superpowers/specs/2026-11-17-secure-batch-pipeline-design.md` (incl. its "Phasing" section). Phase 2 items (bootstrap apply, CI `terraform plan` via OIDC, S3 smoke test) are out of this plan.
+**Spec:** `docs/specs/2026-11-17-secure-batch-pipeline-design.md` (incl. its "Phasing" section). Phase 2 items (bootstrap apply, CI `terraform plan` via OIDC, S3 smoke test) are out of this plan.
 
 ## Global Constraints
 
-- Repo is its own git repo at `D:\Portofolio\secure-batch-pipeline\`; spec and this plan move into its `docs/`.
+- Repo is its own git repo; spec and this plan live in its `docs/`.
 - Host is Windows 11 with Docker 29; all Python/Java runs in containers, host Python irrelevant.
 - One command to run: `make demo` (1 day, first 6 hourly files, under 15 min on a 16 GB laptop, Spark local mode) and `make full` (7 days, all hours). README states measured timings.
 - Same `s3://` code path for MinIO and S3; endpoint via env var only.
@@ -58,7 +58,7 @@ secure-batch-pipeline/
 ### Task 1: Repo scaffold and guardrails
 
 **Files:**
-- Create: `D:\Portofolio\secure-batch-pipeline\` with `.gitattributes`, `.gitignore`, `.pre-commit-config.yaml`, `README.md` (stub), `Makefile` (stub `test` target), `tests/unit/test_repo_hygiene.py`
+- Create: the repository root with `.gitattributes`, `.gitignore`, `.pre-commit-config.yaml`, `README.md` (stub), `Makefile` (stub `test` target), `tests/unit/test_repo_hygiene.py`
 - Move: spec and this plan into `docs/specs/`, `docs/plans/`
 
 **Interfaces:**

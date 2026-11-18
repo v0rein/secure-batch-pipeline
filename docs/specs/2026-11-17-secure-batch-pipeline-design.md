@@ -1,6 +1,19 @@
 # Secure Batch Data Pipeline: Design
 
-Date: 2026-11-17. Status: draft, awaiting approval. Project 1 of a Data Engineering portfolio.
+Date: 2026-11-17. Status: Phase 1 implemented; AWS (Phase 2) pending. Where this spec says MinIO, the S3 emulator is SeaweedFS: see docs/adr/0001-s3-emulator-image.md. Project 1 of a Data Engineering portfolio.
+
+## Deviations from this spec
+
+The body below is the original design and is not rewritten. Differences in what was built (the README and ADRs are authoritative):
+
+- MinIO was replaced by SeaweedFS as the S3 emulator (no pullable official MinIO image). The compose service is still named `minio`. ADR 0001.
+- Terraform has two roles instead of one: a write role (main branch and one workflow file only) and a read-only plan role for pull requests.
+- Extra guardrail tests were added: for `ci.yml` (with mutation tests), the Terraform IAM code, `.trivyignore`, compose hardening and memory limits.
+- Memory caps were added to every container after a full 24-hour day crashed the Docker engine on a 7.6 GiB VM; Spark no longer caches the parsed frame and DuckDB has a memory limit.
+- The pipeline image is based on the slim Airflow image, and Spark's unused subsystem jars and vulnerable bundled libraries were removed or replaced (`docker/pipeline/Dockerfile`).
+- `.trivyignore` exceptions (67 entries, 90-day maximum, expiry enforced by a CI job) exist because Spark 3.5.9 pins Hadoop 3.3.4; see SECURITY.md.
+- "Same code deploys to AWS S3 with only env/config changes" (Goal 3) is not true as built; see the README Phase 2 checklist.
+- The CI workflow is written but has not run on GitHub; nothing here claims a green run.
 
 ## Intent and why
 
@@ -14,7 +27,7 @@ Success = a reviewer clones the repo, runs one command, sees a working pipeline 
 
 - End-to-end batch pipeline: public source -> raw object storage -> Spark clean -> dbt star schema -> dashboard, orchestrated by Airflow.
 - Runs fully local, free, one command (`docker compose up`).
-- Same code deploys to AWS S3 via Terraform with only env/config changes.
+- Same code deploys to AWS S3 via Terraform with only env/config changes (see README Phase 2 checklist: not yet true as built).
 - Real volume: millions of rows per daily run.
 - Dimensional model: fact + dimensions, one SCD Type 2 dimension, dbt tests, data contract on the Spark output (schema check).
 - DevSecOps CI (see below), all enforced as gates, not advisory.
@@ -103,7 +116,7 @@ Vulnerability findings policy: a short `SECURITY.md` explaining the gates, how e
 
 ## Calls made after builder check (author's calls, correct freely)
 
-- **Repo:** project is its own git repo at `D:\Portofolio\secure-batch-pipeline\`, not the `D:\Portofolio` root. Workflows, Dependabot, GHCR names and the Cosign identity are rooted there. This spec moves into that repo's `docs/`.
+- **Repo:** the project is its own git repo, not a subfolder of a larger one. Workflows, Dependabot, GHCR names and the Cosign identity are rooted there. This spec moves into that repo's `docs/`.
 - **Images:** two custom images. `pipeline` (Airflow base + JRE + PySpark + dbt-duckdb) and `dashboard` (Streamlit). The S3 emulator (SeaweedFS, publisher-signed, digest-pinned; MinIO images are no longer published, see `docs/adr/0001-s3-emulator-image.md`) and Postgres use upstream images, scanned but not signed by us. Each custom image is scanned, SBOM'd, signed, verified.
 - **Base-image CVEs:** gate fails on fixable HIGH/CRITICAL. Unfixable-upstream findings go in `.trivyignore` with a justification and an expiry date; CI fails when an entry expires. Dependabot bumps base tags weekly.
 - **Run size/time:** two modes. `make demo`: 1 day, first 6 hourly files, target under 15 min on a 16 GB laptop, Spark local mode. `make full`: 7 days, all hours, for volume and a real SCD2 history. README states both timings measured, not guessed.
