@@ -52,7 +52,7 @@ CVE-2026-91776  # jackson-databind unbounded cache growth, shaded Hadoop and par
 CVE-2026-91777  # jackson-databind DoS, shaded Hadoop and parquet copies only (Spark own jackson-databind is 2.18.12); expires=2027-02-16
 
 # Spark 3.5.9 own jars (the fix is Spark 4.x)
-CVE-2025-67721  # aircompressor 0.27 can leak bytes from a reused output buffer while decompressing, reachable through parquet snappy or lz4 reads of files this same job wrote, so the leak stays inside one process; expires=2027-02-16
+CVE-2025-67721  # aircompressor 0.27 can leak bytes from a reused output buffer while decompressing, parquet snappy uses xerial snappy-java and not aircompressor, aircompressor serves ORC and parquet LZ4_RAW, and the job reads only parquet files its own Spark wrote (default codec snappy), so no aircompressor decompression of foreign data happens; expires=2027-02-16
 CVE-2026-10050  # jetty-security Digest auth bypass, needs a Jetty server with Digest auth, spark.ui.enabled is false so none starts; expires=2027-02-16
 CVE-2026-102554  # guava deserialization allocation DoS, reached by Java-deserializing untrusted guava collections, Spark local mode only deserializes its own task data; expires=2027-02-16
 

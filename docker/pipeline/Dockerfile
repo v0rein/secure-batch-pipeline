@@ -44,10 +44,10 @@ RUN --mount=type=bind,source=requirements.txt,target=/tmp/req/requirements.txt  
 RUN pip install --no-cache-dir "pip==26.3" "urllib3==2.8.0" "certifi==2026.10.23" "dnspython==2.9.2" \
  && pip uninstall -y uv prek && rm -rf /home/airflow/.local/share/uv
 # Spark 3.5.9 bundles jars for subsystems this local-mode job never starts (Mesos, Kubernetes, Hive/Thrift server, ZooKeeper HA,
-# Derby): removed, with their CVEs. Netty/snappy/lz4/jackson/gson get fixed releases from the jars stage (jars.txt).
+# Derby): removed, with their CVEs (hive-*.jar includes hive-storage-api: only ORC needs it and the job reads and writes Parquet). Netty/snappy/lz4/jackson/gson get fixed releases from the jars stage (jars.txt).
 RUN cd "${PYSPARK_JARS}" \
  && rm -f mesos-*.jar spark-mesos_*.jar spark-kubernetes_*.jar kubernetes-*.jar okhttp-*.jar okio-*.jar \
-          spark-hive-thriftserver_*.jar spark-hive_*.jar hive-[bcejlmsw]*.jar libthrift-*.jar derby-*.jar jline-*.jar \
+          spark-hive-thriftserver_*.jar spark-hive_*.jar hive-*.jar libthrift-*.jar derby-*.jar jline-*.jar \
           zookeeper-*.jar zookeeper-jute-*.jar curator-*.jar \
           netty-*-4.1.96.Final*.jar snappy-java-1.1.10.5.jar lz4-java-1.8.0.jar gson-2.2.4.jar \
           jackson-core-2.15.2.jar jackson-databind-2.15.2.jar jackson-annotations-2.15.2.jar jackson-dataformat-yaml-2.15.2.jar \
