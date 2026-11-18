@@ -1,0 +1,80 @@
+version: 2
+
+sources:
+  - name: curated
+    description: Spark-cleaned GH Archive events, hive-partitioned by dt (spark/clean.py).
+    # Freshness is a separate command (`dbt source freshness`), not part of `dbt build`. warn only:
+    # demo data is a fixed past date, so it would always be stale.
+    freshness:
+      warn_after: {count: 2, period: day}
+    loaded_at_field: cast(dt as timestamp)
+    tables:
+      - name: events
+        # Parquet read directly: local fixture path in tests, s3://curated at runtime.
+        config:
+          external_location: "read_parquet('{{ var('curated_path') }}/dt=*/*.parquet', hive_partitioning=true, union_by_name=true)"
+
+models:
+  - name: stg_events
+    columns:
+      - {name: event_id, data_tests: [not_null]}
+      - {name: event_type, data_tests: [not_null]}
+      - {name: dt, data_tests: [not_null]}
+
+  - name: dim_actor
+    columns:
+      - {name: actor_id, data_tests: [not_null, unique]}
+
+  - name: dim_event_type
+    columns:
+      - {name: event_type, data_tests: [not_null, unique]}
+
+  - name: dim_repo
+    columns:
+      - {name: repo_sk, data_tests: [not_null, unique]}
+      - name: repo_id
+        data_tests:
+          - not_null
+          # SCD2 keeps many versions per repo, exactly one current.
+          - unique: {config: {where: is_current}}
+
+  - name: fact_events
+    columns:
+      - name: event_id
+        data_tests: [not_null, unique]
+      - {name: dt, data_tests: [not_null]}
+      - name: actor_id
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: "ref('dim_actor')", field: actor_id}}
+      - name: repo_id
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: "ref('dim_repo')", field: repo_id}}
+      - name: event_type
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: "ref('dim_event_type')", field: event_type}}
+          - accepted_values:
+              arguments:
+                values: [PushEvent, CreateEvent, DeleteEvent, WatchEvent, ForkEvent, IssuesEvent,
+                         IssueCommentEvent, PullRequestEvent, PullRequestReviewEvent,
+                         PullRequestReviewCommentEvent, ReleaseEvent, PublicEvent, MemberEvent,
+                         GollumEvent, CommitCommentEvent, SponsorshipEvent, DiscussionEvent]
+              # warn: GitHub adds event types over time. An unknown type is still loaded (dim_event_type
+              # is derived from the data); this only flags it for a human to extend the list.
+              config: {severity: warn}
+
+  - name: events_by_type_day
+    columns:
+      - {name: dt, data_tests: [not_null]}
+      - {name: event_type, data_tests: [not_null]}
+      - {name: n, data_tests: [not_null]}
+  - name: top_repos
+    columns:
+      - {name: repo_name, data_tests: [not_null, unique]}
+      - {name: n, data_tests: [not_null]}
+  - name: activity_by_hour
+    columns:
+      - {name: hour, data_tests: [not_null, unique]}
+      - {name: n, data_tests: [not_null]}

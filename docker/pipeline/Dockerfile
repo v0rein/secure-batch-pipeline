@@ -30,6 +30,9 @@ USER airflow
 ENV PYSPARK_JARS=/home/airflow/.local/lib/python3.12/site-packages/pyspark/jars
 RUN --mount=type=bind,source=requirements.txt,target=/tmp/req/requirements.txt     --mount=type=bind,source=requirements-dbt.txt,target=/tmp/req/requirements-dbt.txt     pip install --no-cache-dir -r /tmp/req/requirements.txt       --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-${PYTHON_VERSION}.txt"  && python -m venv /opt/dbt-venv  && /opt/dbt-venv/bin/pip install --no-cache-dir -r /tmp/req/requirements-dbt.txt
 COPY --from=jars --chown=airflow:0 /jars/*.jar ${PYSPARK_JARS}/
+# DuckDB httpfs (S3 reads) is downloaded here, once, into ~/.duckdb/extensions; dbt then only LOADs it, so
+# the running stack needs no internet. DuckDB verifies the extension signature on install/load.
+RUN /opt/dbt-venv/bin/python -c "import duckdb; duckdb.install_extension('httpfs')"
 
 WORKDIR /opt/pipeline
 ENV PYTHONPATH=/opt/pipeline:/opt/pipeline/src \
@@ -40,6 +43,7 @@ ENV PYTHONPATH=/opt/pipeline:/opt/pipeline/src \
 COPY --chown=airflow:0 src/ src/
 COPY --chown=airflow:0 spark/ spark/
 COPY --chown=airflow:0 dags/ dags/
+COPY --chown=airflow:0 dbt/ dbt/
 
 # ---- test: base + pytest + tests ----
 FROM base AS test

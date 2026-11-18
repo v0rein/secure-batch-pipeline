@@ -1,0 +1,26 @@
+name: gharchive
+version: "1.0.0"
+config-version: 2
+profile: gharchive
+
+model-paths: [models]
+snapshot-paths: [snapshots]
+macro-paths: [macros]
+test-paths: [tests]
+
+vars:
+  # Hive layout <curated_path>/dt=YYYY-MM-DD/*.parquet. Tests override with a local path.
+  curated_path: s3://curated
+  # `dt` (partition being built) is passed per run: --vars '{dt: 2026-01-15}'. Unset = all partitions.
+
+models:
+  gharchive:
+    staging:
+      +materialized: view
+    core:
+      +materialized: table
+    marts:
+      +materialized: table
+
+flags:
+  send_anonymous_usage_stats: false

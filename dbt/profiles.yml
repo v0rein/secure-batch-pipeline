@@ -1,0 +1,23 @@
+# DuckDB warehouse; S3 (SeaweedFS locally, AWS S3 later) read via httpfs, all settings from env.
+# S3_ENDPOINT_URL is like http://minio:8333 (path-style); ignored when curated_path is a local path.
+gharchive:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "{{ env_var('WAREHOUSE_PATH', '/data/warehouse.duckdb') }}"
+      threads: 1
+      # Installed at image build (Dockerfile); runtime has no internet, so this only LOADs.
+      extensions: [httpfs]
+      settings:
+        TimeZone: UTC
+        temp_directory: "{{ env_var('DUCKDB_TEMP_DIR', '/tmp/duckdb-tmp') }}"
+      secrets:
+        - type: s3
+          provider: config
+          key_id: "{{ env_var('AWS_ACCESS_KEY_ID', '') }}"
+          secret: "{{ env_var('AWS_SECRET_ACCESS_KEY', '') }}"
+          region: "{{ env_var('AWS_DEFAULT_REGION', 'us-east-1') }}"
+          endpoint: "{{ env_var('S3_ENDPOINT_URL', 'localhost:8333').split('://')[-1] }}"
+          url_style: path
+          use_ssl: "{{ 'true' if env_var('S3_ENDPOINT_URL', '').startswith('https') else 'false' }}"
