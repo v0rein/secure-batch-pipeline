@@ -6,8 +6,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 VM_MIB = 7.6 * 1024  # 8 GB Docker Desktop VM
 
-# Peak MiB per service, `docker stats` at 5 to 7 s intervals during a full 24-hour day run plus 20 dashboard
-# page loads on the 7.6 GiB VM (task-7-report.md, fix round 2). The scheduler is deliberately not listed:
+# Peak MiB per service, measured on a 7.6 GiB Docker Desktop VM with `docker stats` sampled every 5 to 7 s during
+# a full 24-hour GH Archive day (2026-01-15) run by hand plus 20 dashboard page loads. The scheduler is deliberately not listed:
 # its cap exists to stop a runaway Spark job, and it measured 3.4 to 3.7 GiB against 4 GiB.
 MEASURED_PEAK_MIB = {
     "airflow-webserver": 287, "airflow-dag-processor": 291, "minio": 947,

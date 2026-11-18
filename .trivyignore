@@ -38,7 +38,7 @@ CVE-2024-47554  # commons-io 2.8.0 XmlStreamReader DoS on untrusted XML, Hadoop 
 CVE-2024-47561  # avro 1.7.7 schema parsing code execution needs an attacker supplied Avro schema, the pipeline never reads Avro; expires=2027-02-16
 CVE-2024-7254  # protobuf-java stack overflow on deeply nested unknown fields, needs untrusted protobuf input which only Hadoop RPC would supply; expires=2027-02-16
 CVE-2025-48734  # commons-beanutils 1.9.4 class property access via declaredClass, needs attacker controlled property paths and none exist here; expires=2027-02-16
-CVE-2025-52999  # jackson-core 2.12.7 StackOverflowError needs a deeply nested JSON document parsed by this copy (the 2.15 depth limit is the fix), the shaded Hadoop and parquet copies parse Hadoop config and parquet footer metadata, and event JSON goes to Spark own jackson 2.18.12 via from_json (not verified inside the jars); expires=2027-02-16
+CVE-2025-52999  # jackson-core 2.12.7 StackOverflowError needs a deeply nested JSON document parsed by this copy (the 2.15 depth limit is the fix), event JSON goes to Spark own jackson 2.18.12 via from_json and whether the shaded Hadoop and parquet copies ever parse a deeply nested document was not verified inside the jars; expires=2027-02-16
 CVE-2026-2332  # jetty-http 9.4.43 request smuggling in chunked extension parsing, needs a Jetty server and none listens (spark.ui.enabled is false); expires=2027-02-16
 CVE-2026-54512  # jackson-databind polymorphic type validator bypass needs default typing or JsonTypeInfo on untrusted JSON, the shaded copies do not do this with event data; expires=2027-02-16
 CVE-2026-54513  # jackson-databind security bypass needs polymorphic deserialization of untrusted input, same shaded copies; expires=2027-02-16

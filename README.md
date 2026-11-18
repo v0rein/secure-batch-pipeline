@@ -272,4 +272,4 @@ Details and limits: [SECURITY.md](SECURITY.md). What `ci.yml` is configured to e
 - Secrets in full git history (gitleaks), SAST (Semgrep), fixable HIGH/CRITICAL dependency and image vulnerabilities (Trivy), IaC and workflow misconfiguration (Trivy, Checkov), with exceptions only in `.trivyignore`: reasoned, at most 90 days, expiry checked by CI.
 - Actions pinned by commit SHA, tool containers pinned by digest, empty default token permissions, publishing and signing only on push to `main`.
 - Images get a CycloneDX SBOM and, on `main`, a keyless Cosign signature and SBOM attestation, verified in the same job. Unproven until the first push.
-- Containers run read-only with capabilities dropped, memory limits and loopback-only ports, checked for every service by `tests/unit/test_compose_hardening.py`.
+- Containers run with a read-only root filesystem, all capabilities dropped and loopback-only published ports; `tests/unit/test_compose_hardening.py` checks this for every service. Memory limits with swap disabled are checked for the long-running services by `tests/unit/test_compose_memory.py`.
