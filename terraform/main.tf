@@ -25,13 +25,25 @@ data "aws_iam_policy_document" "kms" {
     }
   }
 
+  # Data-key use for the write role, only through S3 in this region and account.
+  # DescribeKey needs no key-policy grant: the root statement above delegates it to IAM.
   statement {
     sid       = "PipelineRoleUse"
-    actions   = ["kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey"]
+    actions   = ["kms:Decrypt", "kms:GenerateDataKey"]
     resources = ["*"]
     principals {
       type        = "AWS"
       identifiers = [aws_iam_role.pipeline.arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["s3.${var.region}.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "kms:CallerAccount"
+      values   = [data.aws_caller_identity.current.account_id]
     }
   }
 }
@@ -109,70 +121,53 @@ resource "aws_s3_bucket_lifecycle_configuration" "data" {
     noncurrent_version_expiration {
       noncurrent_days = 30
     }
+    # Drop delete markers once no versions remain behind them.
+    expiration {
+      expired_object_delete_marker = true
+    }
   }
 
   depends_on = [aws_s3_bucket_versioning.data]
 }
 
-# ---------- GitHub OIDC ----------
+resource "aws_s3_bucket_ownership_controls" "data" {
+  for_each = local.buckets
 
-# No thumbprint_list: AWS validates GitHub's certificate via its trusted CA store.
-resource "aws_iam_openid_connect_provider" "github" {
-  url            = "https://token.actions.githubusercontent.com"
-  client_id_list = ["sts.amazonaws.com"]
+  bucket = aws_s3_bucket.data[each.key].id
+  rule {
+    object_ownership = "BucketOwnerEnforced" # ACLs disabled
+  }
 }
 
-# sub is pinned to main and pull_request runs of one repo (exact match, no wildcard):
-# repo:owner/name:* would also admit tags, other branches and any environment.
-data "aws_iam_policy_document" "trust" {
+# Deny plain HTTP. An "unencrypted PutObject" deny is left out on purpose: default
+# SSE-KMS already encrypts every upload, and a header-based deny would break clients
+# that omit the header.
+data "aws_iam_policy_document" "bucket" {
+  for_each = local.buckets
+
   statement {
-    actions = ["sts:AssumeRoleWithWebIdentity"]
+    sid       = "DenyInsecureTransport"
+    effect    = "Deny"
+    actions   = ["s3:*"]
+    resources = [aws_s3_bucket.data[each.key].arn, "${aws_s3_bucket.data[each.key].arn}/*"]
     principals {
-      type        = "Federated"
-      identifiers = [aws_iam_openid_connect_provider.github.arn]
+      type        = "*"
+      identifiers = ["*"]
     }
     condition {
-      test     = "StringEquals"
-      variable = "token.actions.githubusercontent.com:aud"
-      values   = ["sts.amazonaws.com"]
-    }
-    condition {
-      test     = "StringEquals"
-      variable = "token.actions.githubusercontent.com:sub"
-      values = [
-        "repo:${var.github_repo}:ref:refs/heads/main",
-        "repo:${var.github_repo}:pull_request",
-      ]
+      test     = "Bool"
+      variable = "aws:SecureTransport"
+      values   = ["false"]
     }
   }
 }
 
-resource "aws_iam_role" "pipeline" {
-  name                 = "${var.name_prefix}-pipeline"
-  assume_role_policy   = data.aws_iam_policy_document.trust.json
-  max_session_duration = 3600
-}
+resource "aws_s3_bucket_policy" "data" {
+  for_each = local.buckets
 
-data "aws_iam_policy_document" "pipeline" {
-  statement {
-    sid       = "ListBuckets"
-    actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
-    resources = [for b in aws_s3_bucket.data : b.arn]
-  }
-  statement {
-    sid       = "ObjectAccess"
-    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-    resources = [for b in aws_s3_bucket.data : "${b.arn}/*"]
-  }
-  statement {
-    sid       = "UseDataKey"
-    actions   = ["kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey"]
-    resources = [aws_kms_key.data.arn]
-  }
-}
+  bucket = aws_s3_bucket.data[each.key].id
+  policy = data.aws_iam_policy_document.bucket[each.key].json
 
-resource "aws_iam_role_policy" "pipeline" {
-  name   = "data-access"
-  role   = aws_iam_role.pipeline.id
-  policy = data.aws_iam_policy_document.pipeline.json
+  # Public access block first, so the policy is never evaluated as a public one.
+  depends_on = [aws_s3_bucket_public_access_block.data]
 }

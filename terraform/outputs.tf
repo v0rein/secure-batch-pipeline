@@ -1,19 +1,29 @@
 output "raw_bucket" {
-  value = aws_s3_bucket.data["raw"].id
+  description = "Name of the raw bucket."
+  value       = aws_s3_bucket.data["raw"].id
 }
 
 output "curated_bucket" {
-  value = aws_s3_bucket.data["curated"].id
+  description = "Name of the curated bucket."
+  value       = aws_s3_bucket.data["curated"].id
 }
 
 output "quarantine_bucket" {
-  value = aws_s3_bucket.data["quarantine"].id
+  description = "Name of the quarantine bucket."
+  value       = aws_s3_bucket.data["quarantine"].id
 }
 
-output "role_arn" {
-  value = aws_iam_role.pipeline.arn
+output "pipeline_role_arn" {
+  description = "ARN of the write role (main branch, pinned workflow)."
+  value       = aws_iam_role.pipeline.arn
+}
+
+output "plan_role_arn" {
+  description = "ARN of the read-only plan role (pull_request runs)."
+  value       = aws_iam_role.plan.arn
 }
 
 output "kms_key_arn" {
-  value = aws_kms_key.data.arn
+  description = "ARN of the KMS key encrypting the data buckets."
+  value       = aws_kms_key.data.arn
 }
