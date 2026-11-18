@@ -1,76 +1,85 @@
 # Trivy exceptions. Format: CVE-XXXX-YYYY  # reason; expires=YYYY-MM-DD
-# Every entry needs a reason and an expiry at most 90 days out; CI (scripts/check_trivyignore.py)
-# fails on a missing reason, a malformed or past expiry, or one more than 90 days ahead.
-# Only for findings with no upstream fix or that are provably unreachable. Fixable HIGH/CRITICAL
-# findings are fixed, not listed here. Trivy ignores everything after '#' on an entry line.
+# Every entry needs a reason and an expiry at most 90 days out. scripts/check_trivyignore.py (a CI gate) fails on a
+# missing reason, a malformed or past expiry, or one more than 90 days ahead. Trivy ignores everything after '#'.
+#
+# What is listed: findings that DO have a fixed release, but only through a major upgrade this repo cannot take yet
+# (Spark 3.5.9 pins Hadoop 3.3.4 and its shaded libraries, the fix is Spark 4.x with Hadoop 3.4.x, and the AWS SDK v1
+# bundle has no newer 1.12 release). Each reason names the condition the advisory needs and why this batch job does
+# not meet it, or says plainly that it is reachable but low risk in a container with no inbound exposure.
+# Findings fixable in place are fixed in the Dockerfiles, not listed here.
+# At every expiry: re-run Trivy, drop entries that now have a same-line fix, re-justify the rest.
 
-# Entries below: fixable only by upstream releases outside this repo's control (Spark 3.5.9 / Hadoop 3.3.4 bundles,
-# AWS SDK v1 bundle, the Postgres image's gosu). Re-check every weekly run; each expires in 90 days and must be re-justified.
-CVE-2021-22569  # protobuf-java shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2021-31684  # json-smart shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2022-3509  # protobuf-java shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2022-3510  # protobuf-java shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2022-42003  # jackson-databind shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2022-42004  # jackson-databind shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2023-1370  # json-smart shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2023-39410  # avro shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2023-52428  # nimbus-jose-jwt shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2024-25638  # dnsjava shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2024-47554  # commons-io shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2024-47561  # avro shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2024-7254  # protobuf-java shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2025-47273  # setuptools vendored inside pip, PackageIndex is never used by pip, pip 26.3 is latest; expires=2027-02-16
-CVE-2025-48734  # commons-beanutils shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2025-52999  # jackson-core shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2025-61726  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2025-61729  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2025-67721  # aircompressor bundled in pyspark 3.5.9 jars, no same-line fix and the job never exposes it; expires=2027-02-16
-CVE-2025-68121  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2026-10050  # jetty-security bundled in Spark 3.5.9, Spark UI and RPC are not exposed in local mode; expires=2027-02-16
-CVE-2026-102554  # guava in Spark/Hadoop bundle, no fixed release within Spark 3.5.9; expires=2027-02-16
-CVE-2026-111943  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2026-2332  # jetty-http shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2026-25679  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2026-27145  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2026-32280  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2026-32281  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2026-32283  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2026-33811  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2026-33814  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2026-33818  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2026-33870  # netty bundled in aws-java-sdk-bundle 1.12.797 (latest), S3A uses the Apache HTTP client, never the netty async path; expires=2027-02-16
-CVE-2026-39820  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2026-39821  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2026-39822  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2026-39836  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2026-42499  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2026-42504  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2026-42583  # netty bundled in aws-java-sdk-bundle 1.12.797 (latest), S3A uses the Apache HTTP client, never the netty async path; expires=2027-02-16
-CVE-2026-42584  # netty bundled in aws-java-sdk-bundle 1.12.797 (latest), S3A uses the Apache HTTP client, never the netty async path; expires=2027-02-16
-CVE-2026-42587  # netty bundled in aws-java-sdk-bundle 1.12.797 (latest), S3A uses the Apache HTTP client, never the netty async path; expires=2027-02-16
-CVE-2026-44249  # netty bundled in aws-java-sdk-bundle 1.12.797 (latest), S3A uses the Apache HTTP client, never the netty async path; expires=2027-02-16
-CVE-2026-45416  # netty bundled in aws-java-sdk-bundle 1.12.797 (latest), S3A uses the Apache HTTP client, never the netty async path; expires=2027-02-16
-CVE-2026-50010  # netty bundled in aws-java-sdk-bundle 1.12.797 (latest), S3A uses the Apache HTTP client, never the netty async path; expires=2027-02-16
-CVE-2026-54512  # jackson-databind shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2026-54513  # jackson-databind shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2026-55831  # netty bundled in aws-java-sdk-bundle 1.12.797 (latest), S3A uses the Apache HTTP client, never the netty async path; expires=2027-02-16
-CVE-2026-55833  # netty bundled in aws-java-sdk-bundle 1.12.797 (latest), S3A uses the Apache HTTP client, never the netty async path; expires=2027-02-16
-CVE-2026-56740  # jline-remote-telnet shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2026-56741  # jline-remote-telnet shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2026-56745  # netty bundled in aws-java-sdk-bundle 1.12.797 (latest), S3A uses the Apache HTTP client, never the netty async path; expires=2027-02-16
-CVE-2026-56853  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2026-56858  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2026-56859  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2026-56860  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2026-56862  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2026-57915  # kerb-server shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2026-59901  # netty bundled in aws-java-sdk-bundle 1.12.797 (latest), S3A uses the Apache HTTP client, never the netty async path; expires=2027-02-16
-CVE-2026-68494  # jackson-core shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2026-75595  # netty bundled in aws-java-sdk-bundle 1.12.797 (latest), S3A uses the Apache HTTP client, never the netty async path; expires=2027-02-16
-CVE-2026-77422  # jline-builtins shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2026-78667  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2026-78669  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
-CVE-2026-89425  # jackson-core shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2026-91776  # jackson-databind shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2026-91777  # jackson-databind shaded in hadoop-client-runtime 3.3.4 (Spark 3.5.9 pins Hadoop 3.3.4), local-mode job parses only its own data and exposes no server or telnet; expires=2027-02-16
-CVE-2026-97031  # postgres image gosu (Go stdlib) runs once at start to drop privileges with no network input, needs an upstream gosu rebuild; expires=2027-02-16
+# AWS SDK v1 bundle: netty is relocated to com.amazonaws.thirdparty.io.netty (private copy, cannot be swapped). 1.12.797 is the newest 1.12 release, SDK v2 is a different API that hadoop-aws 3.3.4 does not use.
+CVE-2026-33870  # HTTP/1.1 request smuggling applies when netty acts as an HTTP server, S3A uses the SDK only as an HTTP client of an internal endpoint, no server codec is instantiated; expires=2027-02-16
+CVE-2026-42583  # memory blowup decoding hostile compressed frames, S3A uses the Apache HTTP client and not the SDK netty async path, so this codec never sees a response; expires=2027-02-16
+CVE-2026-42584  # HTTP response parsing confusion in the netty client codec, used only by the SDK netty async client which S3A does not use (reachable if S3A were switched to it); expires=2027-02-16
+CVE-2026-42587  # unbounded allocation in the http and http2 codec, same netty async client path that S3A does not use; expires=2027-02-16
+CVE-2026-44249  # IPv6 subnet filter rule bypass, needs the netty IpSubnetFilter handler which the SDK never installs; expires=2027-02-16
+CVE-2026-45416  # eager buffer allocation in a TLS handshake on a netty server, the SDK only does client-side TLS and S3_ENDPOINT_URL is an internal http endpoint; expires=2027-02-16
+CVE-2026-50010  # hostname verification bypass needs the netty async client with a custom trust manager, S3A uses the Apache client with the JDK verifier; expires=2027-02-16
+CVE-2026-55831  # DoS via SPDY SETTINGS frames, no SDK client uses the SPDY codec; expires=2027-02-16
+CVE-2026-55833  # DoS via SPDY header decompression, no SDK client uses the SPDY codec; expires=2027-02-16
+CVE-2026-56745  # memory exhaustion in the SPDY to HTTP codec, no SDK client uses the SPDY codec; expires=2027-02-16
+CVE-2026-59901  # infinite loop in the bzip2 decoder, no bzip2 handler is in any SDK pipeline; expires=2027-02-16
+CVE-2026-75595  # SNI routing bypass on a netty TLS server using SniHandler, this process is never a TLS server; expires=2027-02-16
+
+# Hadoop 3.3.4 client runtime (shaded copies, Spark 3.5.9 pins it, the fix is Hadoop 3.4.x which needs Spark 4.x)
+CVE-2021-22569  # protobuf-java 3.7.1 DoS when parsing hostile binary messages, reached only through Hadoop RPC, local mode has no Hadoop RPC peer and S3A speaks HTTP; expires=2027-02-16
+CVE-2021-31684  # json-smart 1.3.2 DoS in the byte-array parser, used only by Hadoop auth and token code, the job parses events with Spark from_json (jackson); expires=2027-02-16
+CVE-2022-3509  # protobuf-java text-format parser DoS, the shaded Hadoop protobuf is never asked to text-parse untrusted input; expires=2027-02-16
+CVE-2022-3510  # protobuf-java message-type-extension parsing DoS, same Hadoop RPC path that local mode does not use; expires=2027-02-16
+CVE-2022-42003  # jackson-databind 2.12.7 deep wrapper array nesting needs UNWRAP_SINGLE_VALUE_ARRAYS, the shaded Hadoop copy never maps event data, events go through Spark own jackson 2.18.12; expires=2027-02-16
+CVE-2022-42004  # jackson-databind 2.12.7 deeply nested arrays, same shaded Hadoop copy that does not see event data; expires=2027-02-16
+CVE-2023-1370  # json-smart resource exhaustion on deeply nested JSON, same Hadoop-auth-only use, untrusted event JSON goes to Spark from_json and not to json-smart; expires=2027-02-16
+CVE-2023-39410  # avro 1.7.7 memory use when deserializing untrusted Avro data, the pipeline reads only gzip text JSON and parquet, never Avro; expires=2027-02-16
+CVE-2023-52428  # nimbus-jose-jwt 9.8.1 large JWE p2c header DoS, used only by Hadoop delegation tokens, no JWT is parsed; expires=2027-02-16
+CVE-2024-25638  # dnsjava 2.1.7 DNSSEC response validation bypass, used only by Hadoop registry DNS, no DNSSEC resolver runs; expires=2027-02-16
+CVE-2024-47554  # commons-io 2.8.0 XmlStreamReader DoS on untrusted XML, Hadoop uses it for its own config files and the job reads no XML; expires=2027-02-16
+CVE-2024-47561  # avro 1.7.7 schema parsing code execution needs an attacker supplied Avro schema, the pipeline never reads Avro; expires=2027-02-16
+CVE-2024-7254  # protobuf-java stack overflow on deeply nested unknown fields, needs untrusted protobuf input which only Hadoop RPC would supply; expires=2027-02-16
+CVE-2025-48734  # commons-beanutils 1.9.4 class property access via declaredClass, needs attacker controlled property paths and none exist here; expires=2027-02-16
+CVE-2025-52999  # jackson-core 2.12.7 StackOverflowError on deep nesting, reachable only through the shaded Hadoop and parquet copies which do not parse event data; expires=2027-02-16
+CVE-2026-2332  # jetty-http 9.4.43 request smuggling in chunked extension parsing, needs a Jetty server and none listens (spark.ui.enabled is false); expires=2027-02-16
+CVE-2026-54512  # jackson-databind polymorphic type validator bypass needs default typing or JsonTypeInfo on untrusted JSON, the shaded copies do not do this with event data; expires=2027-02-16
+CVE-2026-54513  # jackson-databind security bypass needs polymorphic deserialization of untrusted input, same shaded copies; expires=2027-02-16
+CVE-2026-56740  # jline telnet server DoS, needs the telnet server to be started and Hadoop does not start it here; expires=2027-02-16
+CVE-2026-56741  # jline telnet server DoS, needs the telnet server to be started and Hadoop does not start it here; expires=2027-02-16
+CVE-2026-57915  # Kerby KDC pre-authentication bypass, needs a Kerby KDC server which is never started and no Kerberos is configured; expires=2027-02-16
+CVE-2026-68494  # jackson-core DoS on crafted input, shaded Hadoop and parquet copies only (Spark own jackson-core is 2.18.12); expires=2027-02-16
+CVE-2026-77422  # jline built-in grep command regex DoS, needs an interactive jline shell and a batch container has none; expires=2027-02-16
+CVE-2026-89425  # jackson-core unbounded StringBuilder growth, shaded Hadoop and parquet copies only (Spark own jackson-core is 2.18.12); expires=2027-02-16
+CVE-2026-91776  # jackson-databind unbounded cache growth, shaded Hadoop and parquet copies only (Spark own jackson-databind is 2.18.12); expires=2027-02-16
+CVE-2026-91777  # jackson-databind DoS, shaded Hadoop and parquet copies only (Spark own jackson-databind is 2.18.12); expires=2027-02-16
+
+# Spark 3.5.9 own jars (the fix is Spark 4.x)
+CVE-2025-67721  # aircompressor 0.27 can leak bytes from a reused output buffer while decompressing, reachable through parquet snappy or lz4 reads of files this same job wrote, so the leak stays inside one process; expires=2027-02-16
+CVE-2026-10050  # jetty-security Digest auth bypass, needs a Jetty server with Digest auth, spark.ui.enabled is false so none starts; expires=2027-02-16
+CVE-2026-102554  # guava deserialization allocation DoS, reached by Java-deserializing untrusted guava collections, Spark local mode only deserializes its own task data; expires=2027-02-16
+
+# Upstream postgres:16.16-alpine3.24 image: gosu binary (Go 1.24.6 stdlib). Present on disk, never executed (compose user 70:70).
+CVE-2025-61726  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2025-61729  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2025-68121  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2026-111943  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2026-25679  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2026-27145  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2026-32280  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2026-32281  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2026-32283  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2026-33811  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2026-33814  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2026-33818  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2026-39820  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2026-39821  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2026-39822  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2026-39836  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2026-42499  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2026-42504  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2026-56853  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2026-56858  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2026-56859  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2026-56860  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2026-56862  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2026-78667  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2026-78669  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
+CVE-2026-97031  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
