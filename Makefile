@@ -2,27 +2,45 @@ SHELL := /bin/bash
 export MSYS_NO_PATHCONV := 1
 DEMO_DATE ?= $(shell sed -n 's/^DEMO_DATE=//p' .env.example)
 
+# .env = .env.example + per-clone random secrets. Built in a temp file and moved into place so a
+# failure can never leave a partial .env (which make would then treat as up to date).
 .env:
-	cp .env.example .env
-	echo "AIRFLOW_FERNET_KEY=$$(head -c32 /dev/urandom | base64 | tr '+/' '-_')" >> .env
+	@set -o pipefail; umask 077; t=$$(mktemp .env.XXXXXX) || exit 1; \
+	rand() { head -c32 /dev/urandom | base64 | tr -d '\n'; }; \
+	{ cat .env.example; \
+	  echo "AIRFLOW_FERNET_KEY=$$(rand | tr '+/' '-_')"; \
+	  echo "AIRFLOW_API_SECRET=$$(rand)"; \
+	  echo "AIRFLOW_JWT_SECRET=$$(rand)"; \
+	  echo "AIRFLOW_ADMIN_PASSWORD=$$(rand | tr -d '=+/')"; \
+	} > $$t && mv $$t .env || { rm -f $$t; exit 1; }
 
 test: .env
 	docker compose run --rm --no-deps --build pipeline pytest tests/ -q
 
-demo: .env
+# demo and full both start from `down -v`: a DAG run that already succeeded with the other mode's
+# hour range is never re-run, so switching modes would silently leave partial (demo then full)
+# or oversized data for DEMO_DATE. Dropping the volumes is the simplest correct reset.
+demo: .env down
 	MODE=demo docker compose up -d --build --wait
-	docker compose exec -T airflow-scheduler airflow dags unpause gharchive_daily
-	@echo "Catchup run for $(DEMO_DATE) starts now (6 hourly files, MODE=demo)."
+	$(UNPAUSE)
+	@echo "Run for $(DEMO_DATE) starts now (6 hourly files, MODE=demo)."
 	@echo "Watch: http://127.0.0.1:8080  |  docker compose logs -f airflow-scheduler"
-	@echo "MinIO console: http://127.0.0.1:9001"
 
-full: .env
+full: .env down
 	MODE=full docker compose up -d --build --wait
-	docker compose exec -T airflow-scheduler airflow dags unpause gharchive_daily
+	$(UNPAUSE)
 	@echo "7 daily runs (24 hourly files each) execute serially from $(DEMO_DATE)."
 	@echo "Watch: http://127.0.0.1:8080"
 
 down:
 	docker compose down -v
+
+# Scheduler is healthy before dag-processor has parsed the DAG, so unpause needs bounded retries.
+define UNPAUSE
+@for i in $$(seq 1 30); do \
+	  docker compose exec -T airflow-scheduler airflow dags unpause gharchive_daily && exit 0; \
+	  sleep 2; \
+	done; echo "gharchive_daily was not parsed in time" >&2; exit 1
+endef
 
 .PHONY: test demo full down
