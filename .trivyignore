@@ -1,0 +1,5 @@
+# Trivy exceptions. Format: CVE-XXXX-YYYY  # reason; expires=YYYY-MM-DD
+# Every entry needs a reason and an expiry at most 90 days out; CI (scripts/check_trivyignore.py)
+# fails on a missing reason, a malformed or past expiry, or one more than 90 days ahead.
+# Only for findings with no upstream fix or that are provably unreachable. Fixable HIGH/CRITICAL
+# findings are fixed, not listed here. Trivy ignores everything after '#' on an entry line.
