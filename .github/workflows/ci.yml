@@ -22,8 +22,9 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
-# Security tools run as containers pinned by tag+digest. Dependabot does not read workflow `env`, so these are
-# bumped by hand (docs/SECURITY, Task 11); the Checkov pin must equal the one in scripts/tfcheck.sh (tested).
+# Security tools run as containers pinned by tag+digest. Dependabot does not read workflow `env`, so each pin is
+# mirrored in .github/tools/Dockerfile (which Dependabot does read); tests/unit/test_workflows.py fails on any drift
+# between that file, this block and scripts/tfcheck.sh.
 env:
   GITLEAKS_IMAGE: zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
   SEMGREP_IMAGE: semgrep/semgrep:1.186.0@sha256:6e1b04340e60e910fbb4ddbf3c857ab0918f064417ad5ac530014ccb3cf8c8f1
@@ -198,6 +199,8 @@ jobs:
 
   images:
     name: image ${{ matrix.name }} (build, scan, SBOM, sign)
+    # Publishing waits for every other gate: nothing is pushed, signed or attested for a commit that fails one.
+    needs: [gitleaks, semgrep, trivy-fs, trivy-config, checkov, terraform, actionlint, tests, trivyignore, upstream-images]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # packages/id-token write exist only for this job. Every step that uses them is guarded to push on main.

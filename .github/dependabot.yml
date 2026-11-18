@@ -1,12 +1,14 @@
 version: 2
-# Weekly, grouped, modest PR limits. Digest-pinned images and SHA-pinned actions are bumped by these PRs,
-# never by hand-editing floating tags. Not covered by Dependabot (bump by hand, see README): the tool images in
-# ci.yml `env:`, the jars in docker/pipeline/jars.txt, the Airflow constraints file.
+# Weekly, grouped, modest PR limits, 7-day cooldown on new releases (Semgrep dependabot-missing-cooldown). Digest-pinned images and SHA-pinned actions are bumped by these PRs,
+# never by hand-editing floating tags. The CI tool images are covered through .github/tools/Dockerfile (a test keeps
+# it equal to ci.yml and scripts/tfcheck.sh). Not covered (bump by hand, SECURITY.md added in a later task): the jars in
+# docker/pipeline/jars.txt, the Airflow constraints file, the cosign release the installer action installs.
 updates:
   # requirements*.txt in the repo root (Dependabot reads every .txt requirements file in the directory).
   - package-ecosystem: pip
     directory: /
     schedule: {interval: weekly}
+    cooldown: {default-days: 7}
     open-pull-requests-limit: 5
     commit-message: {prefix: deps}
     groups:
@@ -16,25 +18,37 @@ updates:
   - package-ecosystem: docker
     directory: /docker/pipeline
     schedule: {interval: weekly}
+    cooldown: {default-days: 7}
     open-pull-requests-limit: 3
     commit-message: {prefix: deps}
 
   - package-ecosystem: docker
     directory: /docker/dashboard
     schedule: {interval: weekly}
+    cooldown: {default-days: 7}
     open-pull-requests-limit: 3
     commit-message: {prefix: deps}
 
   # SeaweedFS and Postgres pins in docker-compose.yml.
+  # CI tool images (gitleaks, semgrep, trivy, checkov, syft, actionlint, terraform).
+  - package-ecosystem: docker
+    directory: /.github/tools
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    open-pull-requests-limit: 3
+    commit-message: {prefix: ci}
+
   - package-ecosystem: docker-compose
     directory: /
     schedule: {interval: weekly}
+    cooldown: {default-days: 7}
     open-pull-requests-limit: 3
     commit-message: {prefix: deps}
 
   - package-ecosystem: github-actions
     directory: /
     schedule: {interval: weekly}
+    cooldown: {default-days: 7}
     open-pull-requests-limit: 5
     commit-message: {prefix: ci}
     groups:
@@ -44,5 +58,6 @@ updates:
   - package-ecosystem: terraform
     directory: /terraform
     schedule: {interval: weekly}
+    cooldown: {default-days: 7}
     open-pull-requests-limit: 3
     commit-message: {prefix: deps}

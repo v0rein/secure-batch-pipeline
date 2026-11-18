@@ -27,6 +27,7 @@ IDENTITY = '--certificate-identity "https://github.com/${{ github.repository }}/
 ISSUER = "--certificate-oidc-issuer https://token.actions.githubusercontent.com"
 WRITES_ALLOWED_IN = {"images"}          # the only job that may hold packages/id-token write
 WRITE_SCOPES = {"packages", "id-token"}
+DISABLED = {"false", "${{false}}", "0", "${{0}}", "''false''", "${{''false''}}"}
 BYPASS = re.compile(r"\|\|\s*(true|:|exit\s+0)\b|--soft-fail|--exit-code\s+0\b")
 
 def _walk(node):
@@ -64,7 +65,8 @@ def check(text):
 
     # concurrency cancels PR runs only
     conc = doc.get("concurrency") or {}
-    if conc.get("cancel-in-progress") is not True or "github.run_id" not in str(conc.get("group"))             or "pull_request" not in str(conc.get("group")):
+    group = str(conc.get("group"))
+    if conc.get("cancel-in-progress") is not True or "github.run_id" not in group or "pull_request" not in group:
         bad.append("concurrency: non-PR runs must get a unique group (run_id) so only PR runs are cancelled")
 
     # every uses: pinned to a 40-hex commit, with a version comment
@@ -84,10 +86,12 @@ def check(text):
     for k, v in _walk(doc):
         if k == "continue-on-error" and v not in (False, "false"):
             bad.append("continue-on-error set")
-    if re.search(r"(?m)^\s*#.*\|\|\s*true", text) is None:   # comments may mention it; real use may not
-        pass
     for jn, job in jobs.items():
+        if str(job.get("if", "")).replace(" ", "").lower() in DISABLED:
+            bad.append(f"{jn}: job disabled with if: {job.get('if')}")
         for s in job.get("steps", []):
+            if str(s.get("if", "")).replace(" ", "").lower() in DISABLED:
+                bad.append(f"{jn}: step {s.get('name')!r} disabled with if: {s.get('if')}")
             run = s.get("run", "")
             if BYPASS.search(run):
                 bad.append(f"{jn}: failure bypass in step {s.get('name')!r}")
@@ -180,6 +184,11 @@ def check(text):
         if not idx or (verify and idx[0] > img.index(verify[0])):
             bad.append(f"cosign {word} step missing or after verify")
 
+    # publishing waits for every other gate job (a new gate that is not wired in fails here)
+    gates = set(jobs) - {"images", "ci-ok"}
+    if "images" in jobs and set(jobs["images"].get("needs") or []) != gates:
+        bad.append(f"images.needs must be exactly every other gate: missing {sorted(gates - set(jobs['images'].get('needs') or []))}")
+
     # aggregate
     ok = jobs.get("ci-ok")
     if not ok:
@@ -206,11 +215,33 @@ def test_every_workflow_file_is_checked():
     for p in WF.glob("*.y*ml"):
         assert check(p.read_text(encoding="utf-8")) == [], p.name
 
-def test_checkov_digest_matches_tfcheck_script():
-    # one pin, two places (scripts/tfcheck.sh runs it locally, ci.yml for the dockerfile/actions scan)
-    ci = re.search(r"CHECKOV_IMAGE: (\S+)", _read()).group(1)
-    sh = re.search(r"CK=(\S+)", (ROOT / "scripts" / "tfcheck.sh").read_text(encoding="utf-8")).group(1)
-    assert ci == sh
+TOOLS = ROOT / ".github" / "tools" / "Dockerfile"
+
+def _tool_pins():
+    """alias -> ref from `FROM ref AS alias` lines of the Dependabot pin manifest."""
+    return dict((a, r) for r, a in re.findall(r"(?m)^FROM (\S+) AS (\w+)$", TOOLS.read_text(encoding="utf-8")))
+
+def test_tool_pins_agree_everywhere():
+    # Dependabot bumps .github/tools/Dockerfile; ci.yml env and scripts/tfcheck.sh must carry the very same refs.
+    pins = _tool_pins()
+    assert set(pins) == {"gitleaks", "semgrep", "trivy", "checkov", "syft", "actionlint", "terraform"}
+    env = dict(re.findall(r"(?m)^  ([A-Z]+)_IMAGE: (\S+)$", _read()))
+    for name in ("gitleaks", "semgrep", "trivy", "checkov", "syft", "actionlint"):
+        assert env[name.upper()] == pins[name], name
+    assert set(env) == {n.upper() for n in pins} - {"TERRAFORM"}
+    sh = (ROOT / "scripts" / "tfcheck.sh").read_text(encoding="utf-8")
+    assert re.search(r"(?m)^TF=(\S+)$", sh).group(1) == pins["terraform"]
+    assert re.search(r"(?m)^CK=(\S+)$", sh).group(1) == pins["checkov"]
+    assert pins["actionlint"] in (ROOT / "Makefile").read_text(encoding="utf-8")
+
+def test_base_image_pins_are_literal_and_agree():
+    # Dependabot's docker updater only rewrites literal FROM refs; the two pipeline stages must stay identical.
+    pipe = re.findall(r"(?m)^FROM (apache/airflow:\S+) AS (?:jars|base)$", (ROOT / "docker/pipeline/Dockerfile").read_text(encoding="utf-8"))
+    assert len(pipe) == 2 and pipe[0] == pipe[1] and "@sha256:" in pipe[0]
+    dash = re.findall(r"(?m)^FROM (python:\S+) AS base$", (ROOT / "docker/dashboard/Dockerfile").read_text(encoding="utf-8"))
+    assert len(dash) == 1 and "@sha256:" in dash[0]
+    for f in ("pipeline", "dashboard"):
+        assert not re.search(r"(?m)^(ARG \w+_IMAGE|FROM \$)", (ROOT / "docker" / f / "Dockerfile").read_text(encoding="utf-8")), f
 
 def test_upstream_images_are_found_in_compose():
     # ci.yml greps digest-pinned image refs out of docker-compose.yml; the grep must still find both.
@@ -257,7 +288,15 @@ MUTATIONS = {
     "docker run with floating image": _sub(r'"\$SEMGREP_IMAGE"', "semgrep/semgrep:latest"),
     "semgrep without --error": _sub(r" --error", ""),
     "trivy without --ignore-unfixed": _sub(r" --ignore-unfixed", ""),
-    "trivy exit code 0": _sub(r"--exit-code 1", "--exit-code 0"),
+    "trivy exit code 0 (fs)": _sub(r"(fs --no-progress[^\n]*?)--exit-code 1", r"\g<1>--exit-code 0"),
+    "trivy exit code 0 (config)": _sub(r"( config )--exit-code 1", r"\g<1>--exit-code 0"),
+    "trivy exit code 0 (upstream image)": _sub(r'(--ignorefile /\.trivyignore "\$ref")', r'--exit-code 0 \g<1>'),
+    "trivy exit code 0 (built image)": _sub(r'(--ignorefile /\.trivyignore "\$REF")', r'--exit-code 0 \g<1>'),
+    "images does not wait for a gate": _sub(r"(needs: \[gitleaks, semgrep, trivy-fs, trivy-config, checkov, terraform, actionlint, )tests, ", r"\g<1>"),
+    "images has no needs": _sub(r"(?m)^    needs: \[gitleaks.*\]\n(?=    runs-on: ubuntu-24.04\n    timeout-minutes: 45)", ""),
+    "gate step disabled": _sub(r"(      - name: Semgrep, fail on any finding\n)", r"\g<1>        if: false\n"),
+    "gate step disabled (expr)": _sub(r"(      - name: Semgrep, fail on any finding\n)", r"\g<1>        if: ${{ false }}\n"),
+    "gate job disabled": _sub(r"(  semgrep:\n    name: semgrep \(SAST\)\n)", r"\g<1>    if: false\n"),
     "gitleaks without --redact": _sub(r" --redact", ""),
     "ci-ok misses a job": _sub(r"(needs: \[[^\]]*)semgrep, ", r"\1"),
     "ci-ok not always": _sub(r"(?m)^    if: always\(\)$", "    if: success()"),
@@ -279,12 +318,14 @@ def test_dependabot_covers_every_ecosystem_weekly():
     d = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
     assert d["version"] == 2
     got = {(u["package-ecosystem"], u["directory"]) for u in d["updates"]}
-    assert got >= {("pip", "/"), ("docker", "/docker/pipeline"), ("docker", "/docker/dashboard"),
+    assert got >= {("pip", "/"), ("docker", "/docker/pipeline"), ("docker", "/docker/dashboard"), ("docker", "/.github/tools"),
                    ("docker-compose", "/"), ("github-actions", "/"), ("terraform", "/terraform")}
     assert all(u["schedule"]["interval"] == "weekly" for u in d["updates"])
     # every directory it points at must exist
     assert all((ROOT / u["directory"].lstrip("/")).is_dir() for u in d["updates"])
 
-def test_makefile_lint_ci_uses_the_ci_actionlint_pin():
-    ci = re.search(r"ACTIONLINT_IMAGE: (\S+)", _read()).group(1)
-    assert ci in (ROOT / "Makefile").read_text(encoding="utf-8")
+
+def test_dependabot_has_a_cooldown_on_every_update():
+    # Semgrep (dependabot-missing-cooldown) fails the build otherwise; a fresh release is not adopted for 7 days.
+    d = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    assert all(u.get("cooldown", {}).get("default-days", 0) >= 7 for u in d["updates"])
