@@ -97,7 +97,25 @@ HEAD requests on GH Archive (compressed size of all 24 files of a day):
 
 Volume varies a lot by date (the sampled November files are 2.4 to 7.0 MB each against 34 to 39 MB for the same hours in January, so roughly 5 to 16 times smaller), so the demo date is fixed in `.env.example` rather than computed. January 2026 days are within 4% of each other; 2026-01-15 was already verified end to end, so it stays.
 
-Per-day volume: the full day is 4.09 times the bytes of hours 0 to 5, so a full day is roughly 3.6 million events (estimate, scaled from the measured 874k; not measured). Hours 0 to 5 alone are 0.87 million, below the spec's "millions of rows per run"; the full day is what reaches that. A full-day `spark_clean` was attempted once on this 7.6 GiB VM: ingest of all 24 files took 79 to 87 s, but the clean step logged `MemoryStore: Not enough space to cache` and the Docker engine became unresponsive during it (twice). Cause not established. The 24-hour mode is therefore not claimed to work on an 8 GB Docker VM; use a larger VM and raise `SPARK_DRIVER_MEMORY` and `SPARK_CORES`.
+### One full 24-hour day (measured)
+
+The same date, all 24 files, run by hand inside the scheduler container (the same commands the DAG tasks run) with the current defaults (`SPARK_DRIVER_MEMORY=2g`, `SPARK_CORES=2`, scheduler capped at 4 GiB), on the 7.6 GiB Docker VM:
+
+| Step | Result |
+|---|---|
+| Download 24 files, 918.4 MB gzip (`ingest`) | 79 to 87 s in earlier attempts (the last run found the files already in S3) |
+| `spark_clean` | 255 s; 3,419,124 rows read, 3,419,047 good, 75 rejected (0.0022%), 2 duplicate ids dropped |
+| `dbt build` | 9 s, PASS=41 |
+| Curated Parquet | 163.1 MB in 5 files |
+| `fact_events` | 3,419,047 rows, all ids distinct |
+| `dim_actor` / `dim_repo` | 615,980 / 840,386 (see the note below) |
+| Peak memory (`docker stats`, 7 s samples) | scheduler container 3,418 MiB of its 4 GiB cap; all containers 4,929 MiB of 7.6 GiB |
+
+So one day is about 3.4 million events and about 6 minutes end to end (about 80 s download plus 255 s plus 9 s), and it fits on an 8 GB Docker VM with the caps. Hours 0 to 5 alone are 0.87 million rows, which is the demo; the "millions of rows per run" in the spec is reached by `MODE=full` (3.4 million per day), not by `make demo`.
+
+`dim_repo` has 323 more rows than distinct repos here because I loaded hours 0 to 5 and then the full day into the same date for this test; my reading is that repos renamed after hour 5 got a second version (not verified row by row). It comes from the overlapping loads, not from a normal single run.
+
+What went wrong before the fix: the first full-day `spark_clean` (4 GB heap, no container caps, and it cached the whole parsed frame) crashed the Docker engine twice. After the change, a first attempt on this VM was killed by the 4 GiB container cap (`oom_kill` in the cgroup events) and the engine stayed up; I had accidentally started two Spark jobs in that container at once, so I believe that was the cause, but I did not prove it. The clean single run above is the second attempt. Changes: per-container `mem_limit` equal to `memswap_limit`, no `cache()` of the parsed frame (the input is parsed three times instead), `spark.driver.maxResultSize=256m`, bounded direct memory and `-XX:+ExitOnOutOfMemoryError`.
 
 ### Spark UDF share
 
@@ -142,7 +160,7 @@ Enforced in `spark/contract.py`, applied by `spark/clean.py`:
 
 ## Full run
 
-NOT YET MEASURED. Command: `make full` (7 days from `DEMO_DATE`, 24 hourly files each, run serially). Expected profile (estimate, not measured): about 6.4 GB of downloads (7 times 0.9 GB), a few million events per day, and a Docker VM larger than 8 GB. The one attempt at a single 24-hour clean on a 7.6 GiB VM did not complete (see above). The measurement is deferred until that cost is approved.
+NOT YET MEASURED as a 7-day run. Command: `make full` (7 days from `DEMO_DATE`, 24 hourly files each, run serially). Expected profile (estimate from the single measured day above, not measured as a run): about 6.4 GB of downloads (7 times 0.9 GB), about 6 minutes per day so about 45 minutes in total, about 24 million events if the other days resemble 2026-01-15, and the same peak memory as one day since days run serially. January 2026 days are within 4% of each other in size (HEAD requests above), so the estimate is plausible for 2026-01-15 to 2026-01-21 only.
 
 ## Pending AWS (Phase 2)
 
