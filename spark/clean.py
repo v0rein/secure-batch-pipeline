@@ -81,6 +81,8 @@ def build_session():
          # Only small aggregates reach the driver. Bounded direct memory and exit-on-OOM make a Spark
          # OOM kill the JVM inside its container (compose mem_limit) instead of hanging the host.
          .config("spark.driver.maxResultSize", "256m")
+         # No web UI: nothing listens on 4040 in the container network (the CVE exceptions for jetty rely on this).
+         .config("spark.ui.enabled", "false")
          .config("spark.driver.extraJavaOptions", "-XX:MaxDirectMemorySize=512m -XX:+ExitOnOutOfMemoryError"))
     ep = os.environ.get("S3_ENDPOINT_URL")
     if ep:
