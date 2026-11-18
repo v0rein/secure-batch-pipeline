@@ -23,17 +23,26 @@ def wh(tmp_path):
     return tmp_path
 
 
-def build(wh, dt=None, check=True):
+def _env(wh, **over):
     env = {**os.environ, "WAREHOUSE_PATH": str(wh / "w.duckdb"), "DBT_TARGET_PATH": str(wh / "target"),
-           "DBT_LOG_PATH": str(wh / "logs"), "DUCKDB_TEMP_DIR": str(wh / "tmp")}
-    vars_ = {"curated_path": str(wh / "curated")}
-    cmd = [DBT, "build", "--project-dir", str(wh / "dbt"), "--profiles-dir", str(wh / "dbt")]
-    if dt:
-        # exactly how the DAG passes it: unquoted, so dbt parses it as a YAML date
-        cmd += ["--vars", f"{{curated_path: {vars_['curated_path']}, dt: {dt}}}"]
-    else:
-        cmd += ["--vars", json.dumps(vars_)]
-    r = subprocess.run(cmd, env=env, capture_output=True, text=True, cwd=wh)
+           "DBT_LOG_PATH": str(wh / "logs"), "DUCKDB_TEMP_DIR": str(wh / "tmp"),
+           "DBT_ENV_SECRET_S3_ACCESS_KEY": "test-key", "DBT_ENV_SECRET_S3_SECRET_KEY": "test-secret"}
+    env.pop("S3_ENDPOINT_URL", None)
+    env.update(over)
+    return env
+
+
+def build(wh, dt=None, quote=False, check=True, env=None, cmd="build", select=None, **extra):
+    """dt is passed unquoted, exactly as the DAG does (dbt parses it as a YAML date); quote=True forces a string."""
+    parts = [f"curated_path: {json.dumps(str(wh / 'curated'))}"]
+    if dt is not None:
+        parts.append(f"dt: {json.dumps(dt) if quote else dt}")
+    parts += [f"{k}: {json.dumps(v)}" for k, v in extra.items()]
+    argv = [DBT, cmd, "--project-dir", str(wh / "dbt"), "--profiles-dir", str(wh / "dbt"),
+            "--vars", "{" + ", ".join(parts) + "}"]
+    if select:
+        argv += ["--select", select]
+    r = subprocess.run(argv, env=_env(wh, **(env or {})), capture_output=True, text=True, cwd=wh)
     if check:
         assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
     return r
@@ -55,7 +64,7 @@ def test_build_passes_on_fixture(wh):
     assert q(wh, "select count(*) from fact_events") == [[len(DAY1) + len(DAY2)]]
     assert q(wh, "select * from events_by_type_day where dt = '2026-01-01' order by event_type") == [
         ["2026-01-01", "ForkEvent", 1], ["2026-01-01", "PushEvent", 2], ["2026-01-01", "WatchEvent", 1]]
-    assert q(wh, "select * from activity_by_hour order by hour")[0] == [0, 2]
+    assert q(wh, "select * from activity_by_hour order by hour") == [[0, 2], [1, 2], [5, 1], [13, 1], [23, 1]]
     assert q(wh, "select * from top_repos order by n desc, repo_name limit 1") == [["a/y", 3]] or \
         q(wh, "select * from top_repos order by n desc, repo_name limit 1") == [["b/z", 3]]
 
@@ -110,13 +119,66 @@ def test_unknown_event_type_loads_and_keeps_relationships(wh):
 
 def test_row_count_sanity_fails_when_fact_empty(wh):
     build(wh, "2026-01-01")
-    env = {**os.environ, "WAREHOUSE_PATH": str(wh / "w.duckdb"), "DBT_TARGET_PATH": str(wh / "target"),
-           "DBT_LOG_PATH": str(wh / "logs"), "DUCKDB_TEMP_DIR": str(wh / "tmp")}
-    sql = "delete from fact_events"
     subprocess.run([PY, "-c", "import duckdb,sys;duckdb.connect(sys.argv[1]).execute(sys.argv[2])",
-                    str(wh / "w.duckdb"), sql], check=True)
-    r = subprocess.run([DBT, "test", "--select", "row_count_sanity", "--project-dir", str(wh / "dbt"),
-                        "--profiles-dir", str(wh / "dbt"), "--vars",
-                        f"{{curated_path: {wh / 'curated'}, dt: 2026-01-01}}"],
-                       env=env, capture_output=True, text=True, cwd=wh)
+                    str(wh / "w.duckdb"), "delete from fact_events"], check=True)
+    r = build(wh, "2026-01-01", cmd="test", select="row_count_sanity", check=False)
     assert r.returncode != 0 and "row_count_sanity" in r.stdout
+
+
+def test_older_dt_rerun_is_snapshot_noop_but_replaces_fact(wh):
+    build(wh, "2026-01-01")
+    build(wh, "2026-01-02")
+    # day 1 is re-delivered with an extra event that still carries the OLD name a/x
+    write_partition(wh / "curated", "2026-01-01",
+                    DAY1 + [("e8", "PushEvent", 1, "alice", 1, "a/x", "2026-01-01T02:00:00")])
+    build(wh, "2026-01-01")
+    assert q(wh, "select repo_name, is_current from dim_repo where repo_id = 1 order by valid_from") == [
+        ["a/x", False], ["a/y", True]]
+    assert q(wh, "select count(*) from dim_repo where repo_id = 1 and valid_to is null") == [[1]]
+    assert q(wh, "select event_id from fact_events where dt = '2026-01-01' order by 1") == [
+        [e] for e in ("e1", "e2", "e3", "e4", "e8")]
+    assert q(wh, "select count(*) from fact_events where dt = '2026-01-02'") == [[len(DAY2)]]
+
+
+def test_dt_is_required(wh):
+    r = build(wh, check=False)
+    assert r.returncode != 0 and "dt is required" in r.stdout
+    assert not (wh / "w.duckdb").exists() or q(wh, "select count(*) from information_schema.tables "
+                                                   "where table_name = 'fact_events'") == [[0]]
+
+
+@pytest.mark.parametrize("bad", ["2026-01-01'; drop table x; --", "2026-13-01", "2026-02-30", "20260101",
+                                 "2026-01-01\n", "2026-1-1", ""])
+def test_malformed_dt_rejected(wh, bad):
+    r = build(wh, bad, quote=True, check=False)
+    assert r.returncode != 0 and "invalid dt" in r.stdout
+
+
+def test_full_rebuild_is_explicit_opt_in(wh):
+    build(wh, full_rebuild=True)
+    assert q(wh, "select count(*) from fact_events") == [[len(DAY1) + len(DAY2)]]
+    assert build(wh, "2026-01-01", full_rebuild=True, check=False).returncode != 0  # ambiguous: dt AND full
+
+
+def test_full_rebuild_leaves_existing_snapshot_history_alone(wh):
+    build(wh, "2026-01-01")
+    build(wh, "2026-01-02")
+    build(wh, full_rebuild=True)
+    assert q(wh, "select repo_name, is_current from dim_repo where repo_id = 1 order by valid_from") == [
+        ["a/x", False], ["a/y", True]]
+    assert q(wh, "select count(*) from fact_events") == [[len(DAY1) + len(DAY2)]]
+
+
+def test_missing_s3_credentials_fail_loudly(wh):
+    for name in ("DBT_ENV_SECRET_S3_ACCESS_KEY", "DBT_ENV_SECRET_S3_SECRET_KEY"):
+        e = _env(wh)
+        e.pop(name)
+        r = subprocess.run([DBT, "build", "--project-dir", str(wh / "dbt"), "--profiles-dir", str(wh / "dbt"),
+                            "--vars", f"{{curated_path: {wh / 'curated'}, dt: 2026-01-01}}"],
+                           env=e, capture_output=True, text=True, cwd=wh)
+        assert r.returncode != 0 and name in (r.stdout + r.stderr), r.stdout[-1500:]
+
+
+def test_empty_s3_access_key_fails_loudly(wh):
+    r = build(wh, "2026-01-01", env={"DBT_ENV_SECRET_S3_ACCESS_KEY": ""}, check=False)
+    assert r.returncode != 0 and "S3_ACCESS_KEY must be non-empty" in r.stdout, r.stdout[-1500:]

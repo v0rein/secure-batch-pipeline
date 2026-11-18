@@ -11,7 +11,10 @@ test-paths: [tests]
 vars:
   # Hive layout <curated_path>/dt=YYYY-MM-DD/*.parquet. Tests override with a local path.
   curated_path: s3://curated
-  # `dt` (partition being built) is passed per run: --vars '{dt: 2026-01-15}'. Unset = all partitions.
+  # Per run: --vars '{dt: 2026-01-15}' (required), or '{full_rebuild: true}' for every partition. See macros/dt_filter.sql.
+
+on-run-start:
+  - "{{ check_run_vars() }}"
 
 models:
   gharchive:

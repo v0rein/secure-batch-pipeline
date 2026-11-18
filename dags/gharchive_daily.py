@@ -51,9 +51,11 @@ with DAG(
         bash_command=(f"python -m spark.clean --dt {{{{ ds }}}} --in s3a://{RAW}/dt={{{{ ds }}}}/ "
                       f"--out s3a://{CURATED} --quarantine s3a://{QUARANTINE}"),
     )
-    # NOTE for Task 5: dbt parses --vars as YAML, so `dt` arrives as a date (2026-01-15), not a
-    # string. Cast in the models/profile (e.g. `cast('{{ var("dt") }}' as date)`), do not compare
-    # it to a varchar. DBT_TARGET_PATH/DBT_LOG_PATH point at tmpfs (read-only root FS).
+    # dbt parses --vars as YAML, so `dt` arrives as a date; dbt/macros/dt_filter.sql validates and normalises it.
+    # `dt` is required (no dt = error; full_rebuild: true is the explicit all-partitions opt-in). Serial runs
+    # (depends_on_past, max_active_runs=1) are the primary guard for dim_repo's SCD2 order; a rerun of an older
+    # dt replaces fact_events for that dt but leaves the snapshot alone (dbt/snapshots/dim_repo_snapshot.sql).
+    # DBT_TARGET_PATH/DBT_LOG_PATH point at tmpfs (read-only root FS).
     dbt_build = BashOperator(
         task_id="dbt_build",
         bash_command=("/opt/dbt-venv/bin/dbt build --project-dir /opt/pipeline/dbt "
