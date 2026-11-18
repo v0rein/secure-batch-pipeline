@@ -149,4 +149,4 @@ The input is public GH Archive event data (https://www.gharchive.org/); it is do
 
 ## License
 
-License: see LICENSE (to be added). <!-- placeholder: the repository owner adds the LICENSE file and replaces this line -->
+MIT. See [LICENSE](LICENSE). Third-party components keep their own licences (see above).
