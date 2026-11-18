@@ -35,11 +35,12 @@ def clean(spark, in_path, out_path, quarantine_path, dt, max_reject_rate=0.01):
     p = p.withColumn("reason", F.when(F.col("e").isNull(), F.lit("unparseable"))
                      .when(F.col("tm").isNotNull(), F.concat(F.lit("type_mismatch:"), F.col("tm")))
                      .when(missing != "", F.concat(F.lit("null_required:"), missing)))
-    # ponytail: no cache()/persist(). Caching the parsed frame spills to SPARK_LOCAL_DIRS, which is a tmpfs
-    # (counted against the container's memory), and a 24-hour day crashed the Docker engine. Instead the
-    # gzip input is parsed three times: one counting pass, the quarantine write, the curated write.
-    # Cost: roughly 3x the parse CPU (measured in the README). Add back a cache only with disk-backed
-    # local dirs, or when input is splittable/columnar.
+    # ponytail: no cache()/persist(). The first 24-hour run with cache() crashed the Docker engine; the
+    # likely cause is the cached frame spilling to SPARK_LOCAL_DIRS (a tmpfs, so counted as memory), but that
+    # was not proven. Without it the gzip input is parsed three times (one counting pass, the quarantine
+    # write, the curated write). Only the demo wall time was compared (about the same, 77.7 s against
+    # 79 to 85 s); the CPU cost of the extra parses was not measured. Add a cache back only with disk-backed
+    # local dirs, or when the input is splittable or columnar.
     known = F.array(*[F.lit(n) for n in SCHEMA.fieldNames() + KNOWN_EXTRA])
     ok_extra = (F.col("reason").isNull()
                 & (F.size(F.array_except(F.map_keys("m"), known)) > 0))

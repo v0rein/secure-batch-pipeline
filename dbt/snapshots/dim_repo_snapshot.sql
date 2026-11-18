@@ -2,8 +2,10 @@
 {{ config(unique_key='repo_id', strategy='check', check_cols=['repo_name']) }}
 {#-
   SCD2 rules:
-  * One name per repo per run (latest in the partition, ties broken by event_id). Rebuilding the same dt gives
-    the same name, so no new history row.
+  * One name per repo per run (latest in the partition, ties broken by event_id). Rebuilding the same dt with
+    IDENTICAL input gives the same name, so no new history row. Rebuilding it with DIFFERENT input (for example
+    a late-arriving hour that holds a newer rename) can change arg_max(repo_name, ...) and open a new version.
+    The pipeline avoids this because `make demo`/`make full` start from `down -v` and the DAG runs each date once.
   * Rerunning a dt OLDER than the newest dt already loaded is a no-op here (zero rows selected). Otherwise it
     would see an old name against the newer current one and re-open it as "current". The high-water mark is
     max(dt) of fact_events (read with a query, not ref(), so there is no DAG cycle; absent on the first run).
