@@ -12,24 +12,32 @@ st.title("GH Archive events")
 
 
 @st.cache_data(ttl=60)
-def load():
-    """(frames, None) or (None, message). Opens read-only per call so the dbt writer is never blocked for long."""
+def _load():
+    """Raises on any problem, so only successful loads are cached. Opens read-only and closes at once so the dbt writer is rarely blocked."""
     if not os.path.exists(PATH):
-        return None, "No warehouse yet. Run the gharchive_daily DAG, then refresh."
-    try:
-        con = queries.connect(PATH)
-    except duckdb.IOException:
-        return None, "Warehouse busy (a pipeline run is writing). Retry in a moment."
+        raise FileNotFoundError
+    con = queries.connect(PATH)
     try:
         return {
             "events": queries.events_by_type(con),
             "repos": queries.top_repos(con),
             "hours": queries.activity_by_hour(con),
-        }, None
-    except duckdb.CatalogException:
-        return None, "Marts not built yet. Wait for the dbt task of the DAG run to finish, then refresh."
+        }
     finally:
         con.close()
+
+
+def load():
+    try:
+        return _load(), None
+    except FileNotFoundError:
+        return None, "No warehouse yet. Run the gharchive_daily DAG, then refresh."
+    except duckdb.CatalogException:
+        return None, "Marts not built yet. Wait for the dbt task of the DAG run to finish, then refresh."
+    except duckdb.IOException as e:
+        if "lock" in str(e).lower():
+            return None, "Warehouse busy (a pipeline run is writing). Retry in a moment."
+        return None, "Cannot open the warehouse. Check the dashboard container logs."
 
 
 data, msg = load()
