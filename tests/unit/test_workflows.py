@@ -27,7 +27,6 @@ IDENTITY = '--certificate-identity "https://github.com/${{ github.repository }}/
 ISSUER = "--certificate-oidc-issuer https://token.actions.githubusercontent.com"
 WRITES_ALLOWED_IN = {"images"}          # the only job that may hold packages/id-token write
 WRITE_SCOPES = {"packages", "id-token"}
-DISABLED = {"false", "${{false}}", "0", "${{0}}", "''false''", "${{''false''}}"}
 BYPASS = re.compile(r"\|\|\s*(true|:|exit\s+0)\b|--soft-fail|--exit-code\s+0\b")
 
 def _walk(node):
@@ -86,12 +85,16 @@ def check(text):
     for k, v in _walk(doc):
         if k == "continue-on-error" and v not in (False, "false"):
             bad.append("continue-on-error set")
+    # `if:` allow-list: a gate job or step runs unconditionally. Permitted: the push-to-main guard on the publish steps of
+    # `images`, and `always()` on `ci-ok` only. Anything else (false, failure(), 1 == 2, always() on a gate) is flagged.
     for jn, job in jobs.items():
-        if str(job.get("if", "")).replace(" ", "").lower() in DISABLED:
-            bad.append(f"{jn}: job disabled with if: {job.get('if')}")
+        cond = job.get("if")
+        if cond is not None and not (jn == "ci-ok" and str(cond).strip() == "always()"):
+            bad.append(f"{jn}: job-level if not allowed: {cond}")
         for s in job.get("steps", []):
-            if str(s.get("if", "")).replace(" ", "").lower() in DISABLED:
-                bad.append(f"{jn}: step {s.get('name')!r} disabled with if: {s.get('if')}")
+            cond = s.get("if")
+            if cond is not None and not (jn == "images" and str(cond).strip() == " && ".join(PUSH_MAIN)):
+                bad.append(f"{jn}: step {s.get('name')!r} if not allowed: {cond}")
             run = s.get("run", "")
             if BYPASS.search(run):
                 bad.append(f"{jn}: failure bypass in step {s.get('name')!r}")
@@ -296,6 +299,15 @@ MUTATIONS = {
     "images has no needs": _sub(r"(?m)^    needs: \[gitleaks.*\]\n(?=    runs-on: ubuntu-24.04\n    timeout-minutes: 45)", ""),
     "gate step disabled": _sub(r"(      - name: Semgrep, fail on any finding\n)", r"\g<1>        if: false\n"),
     "gate step disabled (expr)": _sub(r"(      - name: Semgrep, fail on any finding\n)", r"\g<1>        if: ${{ false }}\n"),
+    "gate step if failure()": _sub(r"(      - name: Semgrep, fail on any finding\n)", r"\g<1>        if: failure()\n"),
+    "gate step if 1 == 2": _sub(r"(      - name: Semgrep, fail on any finding\n)", r"\g<1>        if: ${{ 1 == 2 }}\n"),
+    "gate step if always()": _sub(r"(      - name: Semgrep, fail on any finding\n)", r"\g<1>        if: always()\n"),
+    "gate job if failure()": _sub(r"(  semgrep:\n    name: semgrep \(SAST\)\n)", r"\g<1>    if: failure()\n"),
+    "images job if always()": _sub(r"(  images:\n    name: [^\n]*\n)", r"\g<1>    if: always()\n"),
+    "images build step if always()": _sub(r"(      - name: Build runtime target[^\n]*\n)", r"\g<1>        if: always()\n"),
+    "images scan step if always()": _sub(r"(      - name: Trivy image scan[^\n]*\n)", r"\g<1>        if: always()\n"),
+    "images push guard weakened to always()": _sub(r"(?m)^(      - name: Push, record the registry digest\n\s+if: ).*$", r"\g<1>always()"),
+    "ci-ok if weakened": _sub(r"(?m)^    if: always\(\)$", "    if: always() && false"),
     "gate job disabled": _sub(r"(  semgrep:\n    name: semgrep \(SAST\)\n)", r"\g<1>    if: false\n"),
     "gitleaks without --redact": _sub(r" --redact", ""),
     "ci-ok misses a job": _sub(r"(needs: \[[^\]]*)semgrep, ", r"\1"),
