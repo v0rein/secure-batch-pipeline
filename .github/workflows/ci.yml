@@ -97,7 +97,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Misconfiguration scan
-        # Trivy and Checkov have no docker-compose scanner; compose hardening is covered by the unit tests.
+        # Trivy and Checkov have no docker-compose scanner; compose hardening is enforced by tests/unit/test_compose_hardening.py (run in the `tests` job).
         run: |
           docker run --rm -v "$PWD:/w:ro" -w /w "$TRIVY_IMAGE" config --exit-code 1 --severity HIGH,CRITICAL --ignorefile .trivyignore .
 
