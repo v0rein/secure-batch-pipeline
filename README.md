@@ -7,7 +7,7 @@ Security CI gates and the vulnerability policy: see `SECURITY.md` (written in a 
 ## Prerequisites
 
 - Docker with Compose v2. Give the Docker VM at least 8 GB RAM (the demo peaked at about 4.8 GiB across all containers; see [measured numbers](#measured-demo-numbers)).
-- Disk: `docker images` lists about 5.3 GB (pipeline), 0.9 GB (dashboard), 1.1 GB (SeaweedFS) and 0.4 GB (Postgres); shared layers are stored once, so allow up to about 8 GB (estimate). The demo data is 0.22 GB of downloads and 0.04 GB of Parquet.
+- Disk: `docker images` lists about 5.3 GB (pipeline), 0.9 GB (dashboard), 1.1 GB (SeaweedFS) and 0.4 GB (Postgres); shared layers are stored once, so allow up to about 8 GB (estimate). The demo data is 0.22 GB of downloads and 0.04 GB of Parquet; `make full` needs 6.24 GB of downloads and about 7 GB in the S3 volume plus 1 GB for the warehouse (measured), so allow 20 GB or more.
 - `make` to use the Makefile. Windows has no `make` by default: `choco install make` or `scoop install make`. Without it, run the commands under [Without make](#without-make).
 - Internet for the first run (GH Archive downloads, image pulls).
 
@@ -96,7 +96,7 @@ HEAD requests on GH Archive (compressed size of all 24 files of a day):
 | 2026-09-16 | 833 MB | 271 MB |
 | 2026-11-10 to 2026-11-17 | not summed; hours 0, 6, 12 and 18 sampled: 2.4 to 7.0 MB per file | |
 
-Volume varies a lot by date (the sampled November files are 2.4 to 7.0 MB each against 34 to 39 MB for the same hours in January, so roughly 5 to 16 times smaller), so the demo date is fixed in `.env.example` rather than computed. January 2026 days are within 4% of each other; 2026-01-15 was already verified end to end, so it stays.
+Volume varies a lot by date (the sampled November files are 2.4 to 7.0 MB each against 34 to 39 MB for the same hours in January, so roughly 5 to 16 times smaller), so the demo date is fixed in `.env.example` rather than computed. January 2026 days are within 4% of each other (all seven days of the full run are 815 to 934 MB); 2026-01-15 was already verified end to end, so it stays.
 
 ### One full 24-hour day (measured)
 
@@ -158,11 +158,50 @@ Enforced in `spark/contract.py`, applied by `spark/clean.py`:
 
 ## SCD2 ordering and idempotence
 
-`dim_repo` is a dbt snapshot keyed on `repo_id` that checks `repo_name` (check strategy), so a rename opens a new version. The DAG runs dates one at a time (`max_active_runs=1`, `depends_on_past`), so versions are created in date order. As a backstop, rerunning a date older than the newest loaded one replaces `fact_events` for that date and leaves the snapshot untouched. `dbt_valid_from` and `dbt_valid_to` are wall-clock times of the dbt run, not event times, so they order versions but cannot drive as-of joins on event time. Rename history across days has not been measured yet (it needs the full run).
+`dim_repo` is a dbt snapshot keyed on `repo_id` that checks `repo_name` (check strategy), so a rename opens a new version. The DAG runs dates one at a time (`max_active_runs=1`, `depends_on_past`), so versions are created in date order. As a backstop, rerunning a date older than the newest loaded one replaces `fact_events` for that date and leaves the snapshot untouched. `dbt_valid_from` and `dbt_valid_to` are wall-clock times of the dbt run, not event times, so they order versions but cannot drive as-of joins on event time. Rename history across the 7-day run is measured in [Full run](#full-run-measured): 10,523 repos have more than one version.
 
-## Full run
+## Full run (measured)
 
-NOT YET MEASURED as a 7-day run. Command: `make full` (7 days from `DEMO_DATE`, 24 hourly files each, run serially). The DAG runs one date at a time (`max_active_runs=1`, `depends_on_past`) and each Spark job is a fresh JVM that ends with its task, so memory pressure is per day, not cumulative (I measured one full day twice, not seven in a row). Expected profile (estimate from the measured day above, not measured as a run): about 6.4 GB of downloads (7 times 0.9 GB), about 6 minutes per day so about 45 minutes in total, about 24 million events if the other days resemble 2026-01-15, and the same peak memory as one day since days run serially. January 2026 days are within 4% of each other in size (HEAD requests above), so the estimate is plausible for 2026-01-15 to 2026-01-21 only.
+Command: `make full` (run as its recipe commands: `down -v`, `MODE=full docker compose up -d --build --wait`, unpause). Seven daily DAG runs, 2026-01-15 to 2026-01-21 (Thursday to Wednesday), 24 hourly files each, run serially (`max_active_runs=1`, `depends_on_past`) in the Airflow containers with the defaults in `.env.example`: 2g Spark heap, 2 cores, scheduler capped at 4 GiB. Machine: Windows 11, 16 GB RAM, Docker VM 7.6 GiB. All 168 files exist (HEAD requests); 6.24 GB compressed in total.
+
+| Day | Files (MB gzip) | Rows read | Good | Rejected | `ingest` | `spark_clean` | `dbt_build` |
+|---|---|---|---|---|---|---|---|
+| 01-15 Thu | 918 | 3,419,124 | 3,419,047 | 75 | 83 s | 282 s | 10 s |
+| 01-16 Fri | 934 | 3,583,858 | 3,583,772 | 86 | 90 s | 270 s | 11 s |
+| 01-17 Sat | 815 | 3,579,582 | 3,579,496 | 86 | 74 s | 266 s | 14 s |
+| 01-18 Sun | 834 | 3,544,554 | 3,544,460 | 94 | 124 s | 275 s | 15 s |
+| 01-19 Mon | 917 | 3,555,867 | 3,555,802 | 65 | 132 s | 323 s | 19 s |
+| 01-20 Tue | 917 | 3,513,035 | 3,512,840 | 72 | 71 s | 315 s | 18 s |
+| 01-21 Wed | 898 | 3,431,256 | 3,431,164 | 92 | 73 s | 263 s | 23 s (after the fix below) |
+| Total | 6,235 | 24,627,276 | 24,626,581 | 570 | | | |
+
+Per day: 3.4 to 3.6 million events, so `MODE=full` is the mode that reaches "millions of rows per run" (about 24.6 million in total); `make demo` loads 0.87 million. Rejected rows are 0.0023% of the total; no day came near the 1% limit. Days 15 and 20 also dropped 2 and 123 duplicate event ids. dbt passed 41 of 41 nodes on every day.
+
+Wall time: the DAG was unpaused at 04:50:21 UTC. Days 1 to 6 finished at 05:30:35 (40 min 14 s, about 6.7 min a day). Day 7 ran through spark_clean by 05:36:12 and then its `dbt_build` was killed twice (see below); after the fix the rerun of that one task finished at 05:44:42. So the whole run took 54 min 21 s from unpause, including the failure and my diagnosis. Without the failure it would have been about 46 min (estimate: day 7's dbt takes 23 s). Image builds are not included. The `ingest` step is network-bound and varied from 71 to 132 s.
+
+Warehouse after 7 days: `fact_events` 24,626,581 rows (all event ids distinct, per-day counts equal the Spark good counts), `dim_actor` 2,297,852, `dim_event_type` 16, `dim_repo` 3,321,460 rows for 3,310,721 repos (3,310,721 current), `warehouse.duckdb` 973 MB, SeaweedFS volume 6.9 GB (raw gzip, curated Parquet and quarantine).
+
+### What failed, and the fix
+
+On day 7 `dbt_build` was killed with exit code -9 on both tries, at the same model (`top_repos`, node 37 of 40). Cause: DuckDB's default memory limit is 80% of the container limit (3.1 GiB of the 4 GiB scheduler cap) and does not account for the Airflow processes sharing that container, so at 24.6 million fact rows it hit the cap and the kernel killed it (cgroup `oom_kill` went from 2 to 3 when I reproduced it by hand, exit 137). Days 1 to 6 passed because the tables were smaller. The same query with `memory_limit=1GB` ran in 1.8 s using 1.8 GiB of the container. The fix: `dbt/profiles.yml` sets `memory_limit` from `DUCKDB_MEMORY_LIMIT` (default 2GB) and compose points `DUCKDB_TEMP_DIR` at the warehouse volume instead of the tmpfs `/tmp`, which counts as container memory. A unit test covers the setting. Only the failed task was cleared and rerun by the DAG: `dbt_build` took 23 s and passed 41 of 41 with no OOM. Spark never failed.
+
+### Memory
+
+`docker stats` every 10 s over the 60-minute window (299 samples; includes the OOM episode), peak MiB: scheduler 3,956 of its 4,096 cap (Spark phases reached about 3.8 GiB); SeaweedFS 1,482 of 1,536; dag-processor 342 of 512; webserver 291 of 512; dashboard 188 of 384 (148 MiB over 20 page loads on the 7-day warehouse); Postgres 64 of 192. All containers together peaked at 5,939 MiB of the 7.6 GiB VM. No container was OOM-killed except the failed dbt process inside the scheduler on day 7. Two caveats: SeaweedFS and the dashboard report cgroup usage that includes reclaimable file cache (SeaweedFS `memory.peak` 1.54 GiB with it reached its memory limit 79,207 times and was reclaimed, never killed; the dashboard's cache is file pages of the 973 MB warehouse, which I did not confirm further), so their headroom is thinner than the `docker stats` figures suggest; and the scheduler has about 3% headroom at its Spark peak. A bigger VM and higher `SCHEDULER_MEM_LIMIT` is the safe way to go further.
+
+### SCD2 result
+
+`dim_repo` shows rename history across the 7 days on the first attribute, `repo_name`, so no other attribute was needed: 10,523 repos (0.32%) have more than one version. 3,300,198 repos have 1 version, 10,312 have 2, 206 have 3 and 5 have 4. Examples (public repo names): `dmitrylito/dotfiles` to `dmitrylito/.dotfiles`; `mmcfarland9/harada` to `mmcfarland9/trunk`; `izxlnt/kreatif-app` to `kreatif-digital-dinamik/kreatif-app`. A repo only gets a new version if it shows up in a later day with a different name, and `valid_from` is the wall-clock time of the dbt run (see above), not event time.
+
+### Out-of-order protection
+
+After the 7 days I cleared only `dbt_build` of 2026-01-17 (day 3) and let the DAG rerun it (15 s, PASS=41). Before and after were identical: `fact_events` total 24,626,581 and the dt=2026-01-17 slice 3,579,496 rows (same hash sums, so `fact_events` for that date was replaced with identical content), `dim_repo_snapshot` and `dim_repo` 3,321,460 rows with the same hash sum and 10,523 multi-version repos, marts unchanged. The snapshot guard left history alone as designed.
+
+### Dashboard on the full warehouse
+
+20 page loads with the 7-day warehouse all rendered the 3 charts. The marts hold 7 days (2026-01-15 to 2026-01-21), 112 rows in `events_by_type_day`, 100 top repos and 24 hours. The dashboard container peaked at 148 MiB (`docker stats`) and was never OOM-killed under its 384m cap.
+
+Existing `.env` files: the `.env` rule only creates the file when it is missing. A `.env` made before the memory caps (with `SPARK_DRIVER_MEMORY=4g`, the same size as the scheduler cap) would likely get `spark_clean` OOM-killed (heap as large as the container cap; I did not run that combination). If you have an older clone, delete `.env` and run `make demo` or `make full` again, or set `SPARK_DRIVER_MEMORY=2g`.
 
 ## Pending AWS (Phase 2)
 
