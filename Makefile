@@ -2,12 +2,16 @@ SHELL := /bin/bash
 export MSYS_NO_PATHCONV := 1
 DEMO_DATE ?= $(shell sed -n 's/^DEMO_DATE=//p' .env.example)
 
-# .env = .env.example + per-clone random secrets. Built in a temp file and moved into place so a
-# failure can never leave a partial .env (which make would then treat as up to date).
+# .env = .env.example (minus the three fixed dev credentials) + per-clone random secrets, including the S3 key pair
+# and the Postgres password (alphanumeric only: the password sits in a connection URL). Built in a temp file and moved
+# into place so a failure can never leave a partial .env (which make would then treat as up to date).
 .env:
 	@set -o pipefail; umask 077; t=$$(mktemp .env.XXXXXX) || exit 1; \
 	rand() { head -c32 /dev/urandom | base64 | tr -d '\n'; }; \
-	{ cat .env.example; \
+	{ grep -vE '^(S3_ACCESS_KEY|S3_SECRET_KEY|POSTGRES_PASSWORD)=' .env.example; \
+	  echo "S3_ACCESS_KEY=s3$$(rand | tr -d '=+/' | tr 'A-Z' 'a-z' | head -c20)"; \
+	  echo "S3_SECRET_KEY=$$(rand | tr -d '=+/')"; \
+	  echo "POSTGRES_PASSWORD=$$(rand | tr -d '=+/')"; \
 	  echo "AIRFLOW_FERNET_KEY=$$(rand | tr '+/' '-_')"; \
 	  echo "AIRFLOW_API_SECRET=$$(rand)"; \
 	  echo "AIRFLOW_JWT_SECRET=$$(rand)"; \

@@ -24,3 +24,9 @@ def test_make_test_runs_dashboard_stage_and_shows_skips():
     assert "test-dashboard" in _prereqs("test")
     assert re.search(r"^test-dashboard:\n\tdocker build --target test -f docker/dashboard/Dockerfile \.$", MAKEFILE, re.M)
     assert re.search(r"pytest tests/ -q -rs$", MAKEFILE, re.M)
+
+def test_env_recipe_randomises_s3_and_postgres_credentials():
+    # The fixed dev values in .env.example are public; the generated .env must not carry them.
+    assert "grep -vE '^(S3_ACCESS_KEY|S3_SECRET_KEY|POSTGRES_PASSWORD)='" in MAKEFILE
+    for k in ("S3_ACCESS_KEY", "S3_SECRET_KEY", "POSTGRES_PASSWORD"):
+        assert re.search(rf'echo "{k}=', MAKEFILE), k
