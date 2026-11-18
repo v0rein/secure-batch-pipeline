@@ -185,6 +185,27 @@ services:
       retries: 10
       start_period: 60s
 
+  dashboard:
+    image: secure-batch-pipeline-dashboard:runtime
+    build:
+      context: .
+      dockerfile: docker/dashboard/Dockerfile
+      target: runtime
+    <<: *hardened
+    environment:
+      WAREHOUSE_PATH: /data/warehouse.duckdb
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-8501}:8501"
+    # Read-only: the Airflow dbt task is the only writer. No depends_on; the page shows a message until marts exist.
+    volumes: ["warehouse:/data:ro"]
+    tmpfs: ["/tmp"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
   # `docker compose run --rm --no-deps pipeline pytest tests/ -q` (make test). Not started by `up`.
   pipeline:
     image: secure-batch-pipeline:test
