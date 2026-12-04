@@ -144,6 +144,9 @@ def check(text):
                         bad.append(f"{jn}: gitleaks step does not re-raise the scan exit code")
                     if "[1-9][0-9]* commits scanned" not in run:
                         bad.append(f"{jn}: gitleaks step does not require at least one commit scanned")
+                    # Without it gitleaks scans every fetched ref, so a secret on any other branch reds every run.
+                    if "--log-opts=HEAD" not in seg:
+                        bad.append(f"{jn}: gitleaks not scoped to the history under test (--log-opts=HEAD)")
 
     # jobs: own permissions + timeout; checkout hygiene; least privilege
     for jn, job in jobs.items():
@@ -339,6 +342,7 @@ MUTATIONS = {
     "gitleaks without --exit-code 1": _sub(r"(git --redact --no-banner) --exit-code 1", r"\g<1>"),
     "gitleaks exit code not re-raised": _sub(r'(?m)^          exit "\$rc"\n', ""),
     "gitleaks zero-commit guard removed": _sub(r"(?m)^          grep -Eq '\[1-9\].*\n", ""),
+    "gitleaks scans every fetched ref": _sub(r"(--exit-code 1) --log-opts=HEAD", r"\g<1>"),
     **{
         f"trivy {label} without {flag}": _drop_on_trivy_line(n, flag)
         for n, label in enumerate(("fs", "config", "upstream image", "built image"))

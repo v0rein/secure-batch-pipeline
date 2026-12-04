@@ -49,9 +49,12 @@ jobs:
         # safe.directory via env: the checkout is owned by the runner uid, not the container's root. Without it
         # git fails inside gitleaks, which still exits 0 after "0 commits scanned" (seen locally), so the step
         # also requires a non-zero commit count.
+        # --log-opts=HEAD: full history of the commit under test only. Without it gitleaks scans every fetched ref, so a
+        # secret on any other branch (the gate-proof/secret PR) turned main and every PR red. Other branches are covered
+        # by their own runs and by GitHub secret scanning.
         run: |
           rc=0
-          docker run --rm -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo -v "$PWD:/repo:ro" "$GITLEAKS_IMAGE" git --redact --no-banner --exit-code 1 /repo > "$RUNNER_TEMP/gitleaks.out" 2>&1 || rc=$?
+          docker run --rm -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo -v "$PWD:/repo:ro" "$GITLEAKS_IMAGE" git --redact --no-banner --exit-code 1 --log-opts=HEAD /repo > "$RUNNER_TEMP/gitleaks.out" 2>&1 || rc=$?
           cat "$RUNNER_TEMP/gitleaks.out"
           grep -Eq '[1-9][0-9]* commits scanned' "$RUNNER_TEMP/gitleaks.out" || { echo "gitleaks scanned no commits"; exit 1; }
           exit "$rc"

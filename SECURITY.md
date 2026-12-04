@@ -28,7 +28,7 @@ Use GitHub's private "Report a vulnerability" (security advisories) on the repos
 
 | Job | Tool | What it checks | What fails the build |
 |---|---|---|---|
-| `gitleaks` | gitleaks v8.30.1 | Secrets in every commit (`fetch-depth: 0`, `git` mode). Scope is every ref the checkout fetched, not just the branch under test, so a secret on any branch turns this gate red (visible on the `gate-proof/*` pull requests) | `--exit-code 1` on any finding (`--redact` keeps values out of the log). The step also fails if the output does not report at least one commit scanned (gitleaks exits 0 after scanning nothing when git cannot read the repo) |
+| `gitleaks` | gitleaks v8.30.1 | Secrets in every commit of the history under test (`fetch-depth: 0`, `git` mode, `--log-opts=HEAD`). Other branches are scanned by their own runs and by GitHub secret scanning (enabled, with push protection) | `--exit-code 1` on any finding (`--redact` keeps values out of the log). The step also fails if the output does not report at least one commit scanned (gitleaks exits 0 after scanning nothing when git cannot read the repo) |
 | `semgrep` | Semgrep 1.186.0 | SAST with registry rulesets `p/python`, `p/dockerfile`, `p/github-actions`, `p/secrets`, `p/owasp-top-ten`, `p/terraform`; metrics off | `--error`: any finding |
 | `trivy-fs` | Trivy 0.76.2 `fs` | Python dependencies in `requirements*.txt` (`--file-patterns 'pip:requirements.*\.txt'`, `--scanners vuln`) | `--exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --ignorefile .trivyignore` |
 | `trivy-config` | Trivy `config` | Misconfiguration in Dockerfiles and Terraform | `--exit-code 1 --severity HIGH,CRITICAL --ignorefile .trivyignore` (no `--ignore-unfixed`: it does not apply to misconfigurations) |
