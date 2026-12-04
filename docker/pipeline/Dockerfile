@@ -14,11 +14,12 @@ ARG AWS_SDK_SHA256=251115656f2b66ad644b6fc69152db5275ed26d8747fecabe59ac59bc1a4b
 WORKDIR /jars
 # jars.txt: `<maven path> <sha256>` for the Spark-bundled libs replaced below with fixed releases (netty, snappy, lz4, jackson, gson).
 COPY docker/pipeline/jars.txt /tmp/jars.txt
-RUN curl -fsSL -O "https://repo1.maven.org/maven2/org/apache/hadoop/hadoop-aws/${HADOOP_AWS_VERSION}/hadoop-aws-${HADOOP_AWS_VERSION}.jar" \
- && curl -fsSL -O "https://repo1.maven.org/maven2/com/amazonaws/aws-java-sdk-bundle/${AWS_SDK_VERSION}/aws-java-sdk-bundle-${AWS_SDK_VERSION}.jar" \
+# --retry: Maven Central answers 429 often enough to red a run on its own (seen three times on 2026-12-04).
+RUN curl -fsSL --retry 6 --retry-delay 5 --retry-all-errors -O "https://repo1.maven.org/maven2/org/apache/hadoop/hadoop-aws/${HADOOP_AWS_VERSION}/hadoop-aws-${HADOOP_AWS_VERSION}.jar" \
+ && curl -fsSL --retry 6 --retry-delay 5 --retry-all-errors -O "https://repo1.maven.org/maven2/com/amazonaws/aws-java-sdk-bundle/${AWS_SDK_VERSION}/aws-java-sdk-bundle-${AWS_SDK_VERSION}.jar" \
  && printf '%s  hadoop-aws-%s.jar\n%s  aws-java-sdk-bundle-%s.jar\n' \
       "${HADOOP_AWS_SHA256}" "${HADOOP_AWS_VERSION}" "${AWS_SDK_SHA256}" "${AWS_SDK_VERSION}" > /tmp/sums \
- && while read -r path sha; do curl -fsSL -O "https://repo1.maven.org/maven2/${path}"; echo "${sha}  ${path##*/}" >> /tmp/sums; done < /tmp/jars.txt \
+ && while read -r path sha; do curl -fsSL --retry 6 --retry-delay 5 --retry-all-errors -O "https://repo1.maven.org/maven2/${path}"; echo "${sha}  ${path##*/}" >> /tmp/sums; done < /tmp/jars.txt \
  && sha256sum -c /tmp/sums
 
 # ---- base: JRE, python deps (Airflow constraints), isolated dbt venv ----
