@@ -1,13 +1,13 @@
 # Dashboard image only. duckdb must match the dbt venv's (requirements-dbt.txt -> dbt-duckdb 1.11.1 resolves
 # 2.0.0) so the warehouse file format reads. Full pin set from a clean resolve on python 3.12.
 streamlit==1.67.0
-duckdb==2.0.0
+duckdb==2.0.1
 pandas==3.1.1
 altair==6.3.0
 anyio==4.16.0
 attrs==26.1.0
-certifi==2026.10.23
-charset-normalizer==3.5.2
+certifi==2026.11.20
+charset-normalizer==3.5.3
 click==8.5.1
 h11==0.16.0
 idna==3.20
@@ -18,7 +18,7 @@ jsonschema-specifications==2025.9.1
 MarkupSafe==3.0.4
 narwhals==2.29.0
 numpy==2.5.5
-packaging==26.3
+packaging==26.4
 pillow==13.0.0
 protobuf==7.36.2
 pyarrow==26.0.1
@@ -33,5 +33,5 @@ typing_extensions==4.16.0
 tzdata==2026.6
 urllib3==2.8.0
 uvicorn==0.54.0
-watchdog==7.1.0
+watchdog==7.1.1
 websockets==17.4
