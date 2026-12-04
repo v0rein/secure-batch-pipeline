@@ -23,7 +23,7 @@ The DAG `gharchive_daily` runs one logical date at a time (`max_active_runs=1`, 
 
 ## Delivery and security (CI)
 
-`.github/workflows/ci.yml` is written and its parts were run locally, but it has never run on GitHub (the repository is not published yet). The diagram shows what it is configured to do; gate details are in [SECURITY.md](../SECURITY.md). Terraform is written and statically checked only; the OIDC roles and the AWS side are Phase 2 and need an AWS account that does not exist yet. The local pipeline above does not depend on any of this.
+`.github/workflows/ci.yml` runs on GitHub and is green on `main` ([first green run](https://github.com/v0rein/secure-batch-pipeline/actions/runs/47263038866)); gate details are in [SECURITY.md](../SECURITY.md). Terraform is written and statically checked only; the OIDC roles and the AWS side are Phase 2 and need an AWS account that does not exist yet. The local pipeline above does not depend on any of this.
 
 ```mermaid
 flowchart LR

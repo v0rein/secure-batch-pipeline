@@ -2,7 +2,7 @@
 
 A batch data pipeline that runs on one laptop: GH Archive hourly event files go through Airflow, Spark and dbt (DuckDB) into a star schema with an SCD2 dimension, and a Streamlit dashboard reads the marts. It runs in hardened containers (read-only root FS, all capabilities dropped, memory-capped, ports on 127.0.0.1). One exception: SeaweedFS (the S3 emulator) adds back `CHOWN`, `SETUID` and `SETGID` because its entrypoint starts as root; Postgres runs as uid 70 with no added capabilities.
 
-**Proven and not yet proven.** Proven locally: the pipeline end to end (demo and a 7-day full run), the unit suite, and every security gate run locally in the same pinned containers CI uses. **Not yet proven:** the CI workflow (`.github/workflows/ci.yml`) has never run on GitHub because the repository is not published; image signing and attestation are untested. The AWS side (Terraform, OIDC) is written and statically checked but never applied. See [SECURITY.md](SECURITY.md) and [Phase 2](#phase-2-pending-aws).
+**Proven and not yet proven.** Proven locally: the pipeline end to end (demo and a 7-day full run), the unit suite, and every security gate run locally in the same pinned containers CI uses. Proven on GitHub: every CI gate, the GHCR push, keyless Cosign signing and the SBOM attestation ([first green run](https://github.com/v0rein/secure-batch-pipeline/actions/runs/47263038866)); the signature also verifies from outside CI (see [Verify an image](SECURITY.md#verify-an-image)). **Not yet proven:** The AWS side (Terraform, OIDC) is written and statically checked but never applied. See [SECURITY.md](SECURITY.md) and [Phase 2](#phase-2-pending-aws).
 
 ## Prerequisites
 
@@ -92,12 +92,12 @@ Enforced in `spark/contract.py`, applied by `spark/clean.py`: required fields ar
 
 ## Security and supply chain
 
-Details, gate table and limits: [SECURITY.md](SECURITY.md). What `ci.yml` is configured to enforce (not yet run on GitHub):
+Details, gate table and limits: [SECURITY.md](SECURITY.md). What `ci.yml` enforces (green on `main` since [this run](https://github.com/v0rein/secure-batch-pipeline/actions/runs/47263038866)):
 
 - Every job is a failing gate; `ci-ok` aggregates them and is the one status check to require on `main`. Nothing is published unless all other jobs pass.
 - Secrets in full git history (gitleaks), SAST (Semgrep), fixable HIGH/CRITICAL dependency and image vulnerabilities (Trivy), IaC and workflow misconfiguration (Trivy, Checkov); exceptions only in `.trivyignore`: reasoned, at most 90 days, expiry checked by CI.
 - Actions pinned by commit SHA, tool containers pinned by digest, empty default token permissions, publishing and signing only on push to `main`.
-- Images get a CycloneDX SBOM and, on `main`, a keyless Cosign signature and SBOM attestation, verified in the same job. Unproven until the first push.
+- Images get a CycloneDX SBOM and, on `main`, a keyless Cosign signature and SBOM attestation, verified in the same job and verifiable by anyone with the command below.
 - Containers run with a read-only root filesystem, all capabilities dropped and loopback-only published ports (`tests/unit/test_compose_hardening.py`, every service); memory limits with swap disabled are checked for the long-running services by `tests/unit/test_compose_memory.py`.
 
 ### Security gates: proof

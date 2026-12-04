@@ -2,11 +2,25 @@
 
 This is a portfolio project, not a supported product. There is no SLA and no bounty.
 
-Status: `.github/workflows/ci.yml` is written and its parts were run locally with the same pinned tool containers, but **it has never run on GitHub** (the repository is not published yet). Everything below says what the workflow is configured to do. Signing, attestation and verification in particular are unproven until the first push to `main`.
+Status: `.github/workflows/ci.yml` runs on GitHub and is green on `main` ([first green run](https://github.com/v0rein/secure-batch-pipeline/actions/runs/47263038866), 2026-12-04). That run pushed both images to GHCR, signed them keyless with Cosign, attested the CycloneDX SBOMs and verified both in the same job. The signature was also verified from a laptop, and a wrong `--certificate-identity` is rejected.
+
+## Verify an image
+
+Images are tagged `sha-<full commit SHA>` under `ghcr.io/v0rein/secure-batch-pipeline/{pipeline,dashboard}`. Verify by digest, not by tag:
+
+```sh
+ref=ghcr.io/v0rein/secure-batch-pipeline/pipeline@sha256:7321676912e31e888c4d983379fb3efa78b0937c05f1c3de4999ce2e8c0d3aa2
+id=https://github.com/v0rein/secure-batch-pipeline/.github/workflows/ci.yml@refs/heads/main
+iss=https://token.actions.githubusercontent.com
+cosign verify "$ref" --certificate-identity "$id" --certificate-oidc-issuer "$iss"
+cosign verify-attestation --type cyclonedx "$ref" --certificate-identity "$id" --certificate-oidc-issuer "$iss"
+```
+
+Both exit 0 with cosign v3.0.4. Only `ci.yml` on `main` of this repository can produce a signature that passes, so an image built anywhere else, or by a workflow on another branch, fails the check.
 
 ## Reporting a vulnerability in this repository
 
-Use GitHub's private "Report a vulnerability" (security advisories) on the repository's Security tab once it is published. Please do not open a public issue for a vulnerability. There is no email address for reports.
+Use GitHub's private "Report a vulnerability" (security advisories) on the repository's Security tab . Please do not open a public issue for a vulnerability. There is no email address for reports.
 
 ## The gates
 
@@ -37,7 +51,7 @@ Notes on coverage:
 
 CI workflow:
 
-- Actions are pinned to full commit SHAs with a version comment. Dependabot is configured to propose bumps (its parsing of `dependabot.yml` has not run; see the unproven list below).
+- Actions are pinned to full commit SHAs with a version comment. Dependabot proposes bumps; it opened its first seven pull requests on publication.
 - `permissions: {}` at the top; each job lists what it needs (`contents: read`). `packages: write` and `id-token: write` exist only on `images`, and every step that uses them is guarded by `github.event_name == 'push' && github.ref == 'refs/heads/main'`.
 - No `pull_request_target` and no `workflow_run` trigger. Checkout uses `persist-credentials: false`. The only secret used is `GITHUB_TOKEN`, passed through `env`, never interpolated into a script.
 - The concurrency group cancels superseded pull request runs only; runs on `main` and scheduled runs get their own group.
@@ -113,4 +127,3 @@ Use the repository's `<owner>/<repo>` with the same casing as GitHub for the ide
 - CI: the Trivy image scan and Syft mount `/var/run/docker.sock` into their containers, which is root-equivalent on the runner for the length of that step (the runner is discarded afterwards). The `images` job holds `packages: write` and `id-token: write` on pull request runs too; the steps that use them are guarded to push on `main`, and GitHub documents that pull requests from forks get a read-only token (not observed here), but the permission is declared for the whole job.
 - The Terraform plan role is a best-effort read-only starting point, not verified least privilege; it can read the state object. Branch protection on `main` is an assumption of the write role's trust. See [terraform/README.md](terraform/README.md).
 - Terraform has never been applied (Phase 2, no AWS account yet). The pipeline has not been run against real S3.
-- Unproven until the first run on GitHub: Cosign signing, the GHCR push and the verify steps; Dependabot reading `dependabot.yml` and `.github/tools/Dockerfile`; every CI behaviour described above.
