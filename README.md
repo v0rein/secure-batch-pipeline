@@ -102,17 +102,17 @@ Details, gate table and limits: [SECURITY.md](SECURITY.md). What `ci.yml` enforc
 
 ### Security gates: proof
 
-Each gate is meant to be shown failing on a deliberately broken commit. **Pending:** the repository has not been published, so every link below is a placeholder. The proofs are produced on throwaway branches named `gate-proof/*`, never merged.
+Each gate was shown failing on a deliberately broken commit (2026-12-04). Every proof is a draft pull request from a `gate-proof/*` branch, left open as evidence and never merged; `ci-ok` is red on all five, so none of them could merge into the protected `main`.
 
-| Gate | Planted fault | Expected red job | Link |
-|---|---|---|---|
-| Secret detection | A fake credential committed in a file | `gitleaks` | pending first CI run |
-| Vulnerable dependency | A `requirements*.txt` pin with a known fixable HIGH/CRITICAL advisory | `trivy-fs` | pending first CI run |
-| Misconfigured Terraform | A public-read S3 bucket setting in `terraform/` | `terraform` (Checkov) | pending first CI run |
-| SAST finding | Code with a Semgrep finding (for example `subprocess` with `shell=True` on input) | `semgrep` | pending first CI run |
-| Expired exception | A `.trivyignore` entry with a past `expires=` date | `trivyignore` | pending first CI run |
+| Gate | Planted fault | Red job and what it reported |
+|---|---|---|
+| Secret detection | A fake API key in a new `.ini` file ([#8](https://github.com/v0rein/secure-batch-pipeline/pull/8)) | [`gitleaks`](https://github.com/v0rein/secure-batch-pipeline/actions/runs/47265024191/job/144813432894): `leaks found: 1` |
+| Vulnerable dependency | `pyyaml==5.3` in `requirements-dev.txt` ([#9](https://github.com/v0rein/secure-batch-pipeline/pull/9)) | [`trivy-fs`](https://github.com/v0rein/secure-batch-pipeline/actions/runs/47265028647/job/144813448561): CRITICAL CVE-2020-14343 and CVE-2020-1747 |
+| Misconfigured Terraform | `block_public_acls = false` on the S3 buckets ([#10](https://github.com/v0rein/secure-batch-pipeline/pull/10)) | [`terraform`](https://github.com/v0rein/secure-batch-pipeline/actions/runs/47265035215/job/144813471515): Checkov CKV_AWS_53, 6 failed checks; `trivy-config` also red |
+| SAST finding | `subprocess.call(argv, shell=True)` ([#11](https://github.com/v0rein/secure-batch-pipeline/pull/11)) | [`semgrep`](https://github.com/v0rein/secure-batch-pipeline/actions/runs/47265039882/job/144813487584): `subprocess-shell-true`, 1 blocking |
+| Expired exception | A `.trivyignore` entry with `expires=2026-01-01` ([#12](https://github.com/v0rein/secure-batch-pipeline/pull/12)) | [`trivyignore`](https://github.com/v0rein/secure-batch-pipeline/actions/runs/47265046319/job/144813509356): `expired 2026-01-01` |
 
-In every case `ci-ok` is expected to be red too.
+Side effects worth knowing, because a reviewer will see them on the same PRs: `gitleaks` is red on #9 to #12 as well, because `actions/checkout` with `fetch-depth: 0` fetches every branch and the scan covers all of them, including the planted key on `gate-proof/secret`. Unit tests are red on #9 (pip cannot resolve `pyyaml==5.3` against the Airflow constraints), #12 (a unit test checks the real `.trivyignore` is valid) and #11 (Maven Central answered HTTP 429, a transient fault, not the planted one).
 
 ## Phase 2: pending AWS
 
