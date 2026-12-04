@@ -73,7 +73,7 @@ services:
   # Service keeps the name `minio` (spec/brief name for "the S3 emulator"); the image is SeaweedFS.
   # Why not MinIO: see docs/adr/0001-s3-emulator-image.md.
   minio:
-    image: chrislusf/seaweedfs:4.54@sha256:4b42c212543a0acd4c0e675215ecdcaf62a186ef98def76c7e12701871222d15
+    image: chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
     command: ["mini", "-dir=/data", "-s3", "-ip.bind=0.0.0.0"]
     environment:
       # Single S3 identity; the same key pair is what the pipeline uses (no separate root user exists).
