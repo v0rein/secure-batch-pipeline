@@ -56,6 +56,20 @@ CVE-2025-67721  # aircompressor 0.27 can leak bytes from a reused output buffer 
 CVE-2026-10050  # jetty-security Digest auth bypass, needs a Jetty server with Digest auth, spark.ui.enabled is false so none starts; expires=2027-02-16
 CVE-2026-102554  # guava deserialization allocation DoS, reached by Java-deserializing untrusted guava collections, Spark local mode only deserializes its own task data; expires=2027-02-16
 
+# Upstream SeaweedFS and Postgres images: Alpine already ships the fix (verified: `apk upgrade` on both pinned digests
+# clears the scan), but neither publisher has rebuilt, the newest tags still carry the old packages. Short expiry on
+# purpose: when Dependabot proposes a rebuilt digest, take it and delete this block.
+CVE-2026-140044  # busybox httpd document-root disclosure, needs the busybox httpd applet running and neither container starts it (postgres runs postgres, SeaweedFS runs weed); expires=2027-01-04
+CVE-2026-107494  # OpenSSL QUIC frame queueing DoS, needs QUIC and neither container speaks it (Postgres TLS is over TCP, weed is a Go binary on Go crypto, the healthcheck wget is plain http); expires=2027-01-04
+CVE-2026-124709  # OpenSSL QUIC stream memory leak, same QUIC-only path that neither container uses; expires=2027-01-04
+CVE-2026-11979  # libxml2 overflow in the xmlcatalog command-line utility, which is never run in the postgres container; expires=2027-01-04
+CVE-2026-86138  # libxml2 heap overflow reachable through Postgres XML functions on hostile XML, only Airflow connects (port not published) and I know of no Airflow metadata query that calls a Postgres XML function (not audited query by query); expires=2027-01-04
+CVE-2026-86139  # libxml2 xmlURIEscapeStr integer overflow, same Postgres XML function path that only Airflow could reach and does not use; expires=2027-01-04
+CVE-2026-86140  # libxml2 xmlSnprintfElements stack overflow on validation errors, same unused Postgres XML function path; expires=2027-01-04
+CVE-2026-86142  # libxml2 xmlXPtrEval overflow needs XPointer evaluation, Postgres xpath() would be the only route and Airflow never calls it; expires=2027-01-04
+CVE-2026-86143  # libxml2 write-callback integer overflow needs XML serialization of hostile data, same unused Postgres XML path; expires=2027-01-04
+CVE-2026-86144  # libxml2 parseFlags propagation (SSRF, disclosure), needs Postgres to parse attacker-supplied XML, which no client here does; expires=2027-01-04
+
 # Upstream postgres:16.16-alpine3.24 image: gosu binary (Go 1.24.6 stdlib). Present on disk, never executed (compose user 70:70).
 CVE-2025-61726  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16
 CVE-2025-61729  # Go stdlib in /usr/local/bin/gosu of the upstream postgres image, the binary is present but never executed because docker-compose runs the container as uid 70 and the entrypoint calls gosu only when uid is 0, fix needs an upstream gosu rebuild; expires=2027-02-16

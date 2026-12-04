@@ -26,7 +26,7 @@ FROM apache/airflow:slim-3.3.2-python3.12@sha256:a54e7bd6c4d7a17e55cd14b0ead2578
 ARG AIRFLOW_VERSION=3.3.2
 ARG PYTHON_VERSION=3.12
 # Debian-security keeps only the current build; bump this when apt reports it gone.
-ARG JRE_VERSION=17.0.21+9-1~deb12u1
+ARG JRE_VERSION=17.0.21.1+2-1~deb12u1
 USER root
 # `apt-get upgrade` pulls the Debian-security fixes the pinned base digest predates (Trivy gate: fixable HIGH/CRITICAL).
 # /usr/bin/docker (Go CLI in the Airflow image, stdlib CVEs) is unused: no task ever shells out to docker.
