@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Python 3.12 slim, pinned by tag+digest in a literal FROM (Dependabot's docker updater does not resolve ARG-held refs).
-FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b AS base
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS base
 # Debian-security fixes the pinned digest predates (Trivy gate: fixable HIGH/CRITICAL).
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get clean && rm -rf /var/lib/apt/lists/*
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin app
